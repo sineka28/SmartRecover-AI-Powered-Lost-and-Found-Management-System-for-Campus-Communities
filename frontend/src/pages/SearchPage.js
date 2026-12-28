@@ -1,7 +1,13 @@
-import { useState } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
+import ClaimModal, {
+  CLAIM_STATUS_CONFIG,
+  getClaimForFoundItem,
+  isItemUnavailableForClaim,
+} from "../components/ClaimModal";
 import api from "../services/api";
+import { getMyClaims } from "../api/claimApi";
 
 const CATEGORIES = ["All", "Electronics", "Bag/Backpack", "Clothing", "Documents/Cards", "Keys", "Jewelry/Accessories", "Books/Stationery", "Sports Equipment", "Wallet/Purse", "Umbrella", "Water Bottle", "Other"];
 const LOCATIONS  = ["All", "Library", "Cafeteria", "Main Hall", "Block A", "Block B", "Block C", "Block D", "Lab 1", "Lab 2", "Sports Complex", "Parking Lot", "Bus Stop", "Lecture Hall", "Auditorium"];
@@ -14,6 +20,57 @@ function SearchPage() {
   const [location, setLocation] = useState("All");
   const [results,  setResults]  = useState(null);
   const [loading,  setLoading]  = useState(false);
+
+  // Claims states
+  const [claims, setClaims] = useState([]);
+  const [isClaimModalOpen, setIsClaimModalOpen] = useState(false);
+  const [selectedItem, setSelectedItem] = useState(null);
+  const [selectedPreviousClaim, setSelectedPreviousClaim] = useState(null);
+  const [toast, setToast] = useState(null);
+
+  const showToast = useCallback((msg, toastType = "success") => {
+    setToast({ msg, type: toastType });
+    setTimeout(() => setToast(null), 3500);
+  }, []);
+
+  const fetchClaims = useCallback(async () => {
+    try {
+      const res = await getMyClaims();
+      setClaims(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      console.error("Failed to fetch claims:", err);
+      showToast("Failed to load your claims", "error");
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    fetchClaims();
+  }, [fetchClaims]);
+
+  const handleOpenClaimModal = (item, previousClaim = null) => {
+    setSelectedItem(item);
+    setSelectedPreviousClaim(previousClaim);
+    setIsClaimModalOpen(true);
+  };
+
+  const handleCloseClaimModal = () => {
+    setIsClaimModalOpen(false);
+    setSelectedItem(null);
+    setSelectedPreviousClaim(null);
+  };
+
+  const handleClaimSuccess = async () => {
+    showToast("🎉 Claim request submitted with PENDING status!", "success");
+    await fetchClaims();
+  };
+
+  const handleClaimConflict = async (message) => {
+    showToast(message || "Claim could not be submitted", "error");
+    await fetchClaims();
+    if (results !== null) {
+      await doSearch();
+    }
+  };
 
   const doSearch = async (e) => {
     e?.preventDefault();
@@ -36,12 +93,19 @@ function SearchPage() {
         return matchQuery && matchCategory && matchLocation;
       });
 
+      const lostFailed = type !== "found" && lostRes.status === "rejected";
+      const foundFailed = type !== "lost" && foundRes.status === "rejected";
+      if (lostFailed || foundFailed) {
+        showToast("Some search results could not be loaded", "error");
+      }
+
       setResults({
         lost:  type !== "found" ? filter(lostItems)  : [],
         found: type !== "lost"  ? filter(foundItems) : [],
       });
     } catch (err) {
       console.error(err);
+      showToast(err.response?.data?.message || "Search failed. Please try again.", "error");
     } finally {
       setLoading(false);
     }
@@ -57,7 +121,13 @@ function SearchPage() {
   const totalResults = results ? results.lost.length + results.found.length : null;
 
   const getStatusBadge = (status) => {
-    const map = { OPEN: ["badge-warning","Open"], MATCHED: ["badge-primary","Matched"], RECOVERED: ["badge-success","Recovered"], CLAIMED: ["badge-cyan","Claimed"] };
+    const map = {
+      OPEN: ["badge-warning", "Open"],
+      MATCHED: ["badge-primary", "Matched"],
+      RECOVERED: ["badge-success", "Recovered"],
+      CLAIMED: ["badge-cyan", "Claimed"],
+      RETURNED: ["badge-success", "Returned"],
+    };
     const [cls, label] = map[status] || ["badge-primary", status];
     return <span className={`badge ${cls}`} style={{ fontSize: 11 }}>{label}</span>;
   };
@@ -162,7 +232,7 @@ function SearchPage() {
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(300px,1fr))", gap: 16 }}>
                     {results.lost.map(item => (
-                      <ItemCard key={item.id} item={item} type="lost" getStatusBadge={getStatusBadge} navigate={navigate} />
+                      <ItemCard key={item.id} item={item} type="lost" getStatusBadge={getStatusBadge} navigate={navigate} claims={claims} onClaim={handleOpenClaimModal} />
                     ))}
                   </div>
                 </div>
@@ -177,7 +247,7 @@ function SearchPage() {
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(300px,1fr))", gap: 16 }}>
                     {results.found.map(item => (
-                      <ItemCard key={item.id} item={item} type="found" getStatusBadge={getStatusBadge} navigate={navigate} />
+                      <ItemCard key={item.id} item={item} type="found" getStatusBadge={getStatusBadge} navigate={navigate} claims={claims} onClaim={handleOpenClaimModal} />
                     ))}
                   </div>
                 </div>
@@ -186,13 +256,89 @@ function SearchPage() {
           )}
         </div>
       </main>
+
+      <ClaimModal
+        isOpen={isClaimModalOpen}
+        foundItem={selectedItem}
+        previousClaim={selectedPreviousClaim}
+        onClose={handleCloseClaimModal}
+        onSuccess={handleClaimSuccess}
+        onConflict={handleClaimConflict}
+      />
+
+      {toast && <div className={`toast toast-${toast.type}`}>{toast.msg}</div>}
     </div>
   );
 }
 
-function ItemCard({ item, type, getStatusBadge, navigate }) {
+function ItemCard({ item, type, getStatusBadge, navigate, claims, onClaim }) {
   const isLost = type === "lost";
   const accent = isLost ? "#6366f1" : "#10b981";
+
+  // Find user's most relevant claim for this found item
+  const userClaim = !isLost ? getClaimForFoundItem(claims, item.id) : null;
+  const itemUnavailable = !isLost && isItemUnavailableForClaim(item);
+
+  const renderClaimAction = () => {
+    if (isLost) return null;
+    if (userClaim) {
+      const sc = CLAIM_STATUS_CONFIG[userClaim.status] || CLAIM_STATUS_CONFIG.PENDING;
+      return (
+        <div style={{ marginTop: 12 }}>
+          <div style={{
+            padding: "8px 12px", background: sc.bg, border: `1px solid ${sc.border}`,
+            borderRadius: 8, fontSize: 12, fontWeight: 700, color: sc.color, textAlign: "center"
+          }}>
+            📋 Claim Status: {userClaim.status}
+          </div>
+          {userClaim.status === "REJECTED" && userClaim.adminRemarks && (
+            <div style={{ marginTop: 6, fontSize: 11, color: "#94a3b8", textAlign: "center" }}>
+              Remarks: {userClaim.adminRemarks}
+            </div>
+          )}
+          {userClaim.status === "REJECTED" && !itemUnavailable && (
+            <button
+              onClick={() => onClaim(item, userClaim)}
+              style={{ marginTop: 8, width: "100%", padding: "8px", background: `${accent}15`, color: "#6ee7b7", border: `1px solid ${accent}30`, borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+            >
+              📋 Re-claim This Item
+            </button>
+          )}
+          {userClaim.status === "REJECTED" && itemUnavailable && (
+            <div style={{
+              marginTop: 8, padding: "8px 12px", background: "rgba(255,255,255,0.04)",
+              border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, fontSize: 12,
+              fontWeight: 700, color: "#64748b", textAlign: "center"
+            }}>
+              🔒 Handed Over / Claimed
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (itemUnavailable) {
+      return (
+        <div style={{
+          marginTop: 12, padding: "8px 12px", background: "rgba(255,255,255,0.04)",
+          border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8, fontSize: 12,
+          fontWeight: 700, color: "#64748b", textAlign: "center"
+        }}>
+          🔒 Handed Over / Claimed
+        </div>
+      );
+    }
+
+    return (
+      <button
+        onClick={() => onClaim(item, null)}
+        style={{ marginTop: 12, width: "100%", padding: "8px", background: `${accent}15`, color: "#6ee7b7", border: `1px solid ${accent}30`, borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+      >
+        📋 Claim This Item
+      </button>
+    );
+  };
+
   return (
     <div className="glass-card" style={{ padding: 0, overflow: "hidden" }}>
       {item.imageUrl && (
@@ -216,14 +362,7 @@ function ItemCard({ item, type, getStatusBadge, navigate }) {
             {item.description.length > 100 ? item.description.substring(0, 100) + "…" : item.description}
           </p>
         )}
-        {isLost ? null : (
-          <button
-            onClick={() => navigate("/claims")}
-            style={{ marginTop: 12, width: "100%", padding: "8px", background: `${accent}15`, color: "#6ee7b7", border: `1px solid ${accent}30`, borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: "pointer" }}
-          >
-            📋 Claim This Item
-          </button>
-        )}
+        {renderClaimAction()}
       </div>
     </div>
   );

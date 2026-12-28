@@ -1,7 +1,13 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
+import ClaimModal, {
+  CLAIM_STATUS_CONFIG,
+  getClaimForFoundItem,
+  isItemUnavailableForClaim,
+} from "../components/ClaimModal";
 import { getAllMatches, findMatches, updateMatchStatus } from "../api/matchApi";
+import { getMyClaims } from "../api/claimApi";
 
 const MATCH_FACTORS = ["Object Type", "Color", "Category", "Brand", "Location", "Date Range", "Description"];
 
@@ -21,7 +27,7 @@ function ConfidenceBar({ pct }) {
   );
 }
 
-function MatchCard({ match, onStatusChange }) {
+function MatchCard({ match, onStatusChange, claims, onClaim }) {
   const [expanded, setExpanded] = useState(false);
   const [updating, setUpdating] = useState(false);
   const pct = match.matchPercentage || 0;
@@ -46,6 +52,73 @@ function MatchCard({ match, onStatusChange }) {
     REJECTED:  { bg: "rgba(239,68,68,0.12)",   color: "#fca5a5", border: "rgba(239,68,68,0.28)"   },
   };
   const sc = SC[match.status] || SC.PENDING;
+
+  // Find user's most relevant claim for this found item
+  const userClaim = getClaimForFoundItem(claims, match.foundItem?.id);
+  const itemUnavailable = isItemUnavailableForClaim(match.foundItem);
+
+  const renderClaimButton = () => {
+    if (match.status !== "CONFIRMED" || !match.foundItem) return null;
+
+    if (userClaim) {
+      const scColors = CLAIM_STATUS_CONFIG[userClaim.status] || CLAIM_STATUS_CONFIG.PENDING;
+      return (
+        <div style={{ marginTop: 12 }}>
+          <div style={{
+            padding: "10px 14px", background: scColors.bg, border: `1px solid ${scColors.border}`,
+            borderRadius: 10, fontSize: 12, fontWeight: 700, color: scColors.color, textAlign: "center"
+          }}>
+            📋 Claim Status: {userClaim.status}
+          </div>
+          {userClaim.status === "REJECTED" && userClaim.adminRemarks && (
+            <div style={{ marginTop: 6, fontSize: 11, color: "#94a3b8", textAlign: "center" }}>
+              Remarks: {userClaim.adminRemarks}
+            </div>
+          )}
+          {userClaim.status === "REJECTED" && !itemUnavailable && (
+            <button
+              onClick={() => onClaim(match.foundItem, userClaim)}
+              className="btn-success"
+              style={{ marginTop: 8, width: "100%", justifyContent: "center" }}
+            >
+              📋 Re-claim Found Item
+            </button>
+          )}
+          {userClaim.status === "REJECTED" && itemUnavailable && (
+            <div style={{
+              marginTop: 8, padding: "8px 12px", background: "rgba(255,255,255,0.04)",
+              border: "1px solid rgba(255,255,255,0.08)", borderRadius: 10, fontSize: 12,
+              fontWeight: 700, color: "#64748b", textAlign: "center"
+            }}>
+              🔒 Handed Over / Claimed
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (itemUnavailable) {
+      return (
+        <div style={{
+          marginTop: 12, padding: "10px 14px", background: "rgba(255,255,255,0.04)",
+          border: "1px solid rgba(255,255,255,0.08)", borderRadius: 10, fontSize: 12,
+          fontWeight: 700, color: "#64748b", textAlign: "center"
+        }}>
+          🔒 Handed Over / Claimed
+        </div>
+      );
+    }
+
+    return (
+      <button
+        onClick={() => onClaim(match.foundItem, null)}
+        className="btn-success"
+        style={{ marginTop: 12, width: "100%", justifyContent: "center" }}
+      >
+        📋 Submit Claim Request
+      </button>
+    );
+  };
 
   return (
     <div style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 18, overflow: "hidden", marginBottom: 14, transition: "all 0.2s" }}
@@ -141,6 +214,8 @@ function MatchCard({ match, onStatusChange }) {
           </div>
         )}
 
+        {renderClaimButton()}
+
         {/* AI Reasoning */}
         {(expanded || match.status !== "PENDING") && match.matchReason && (
           <div style={{ marginTop: 12, padding: "16px 18px", background: "rgba(99,102,241,0.06)", border: "1px solid rgba(99,102,241,0.15)", borderRadius: 14 }}>
@@ -173,11 +248,25 @@ function MatchesPage() {
   const [filter, setFilter] = useState("ALL");
   const [toast, setToast] = useState(null);
 
-  useEffect(() => { loadMatches(); }, []);
+  // Claims states
+  const [claims, setClaims] = useState([]);
+  const [isClaimModalOpen, setIsClaimModalOpen] = useState(false);
+  const [selectedFoundItem, setSelectedFoundItem] = useState(null);
+  const [selectedPreviousClaim, setSelectedPreviousClaim] = useState(null);
 
-  const showToast = (msg, type = "success") => { setToast({ msg, type }); setTimeout(() => setToast(null), 3000); };
+  const showToast = useCallback((msg, type = "success") => { setToast({ msg, type }); setTimeout(() => setToast(null), 3500); }, []);
 
-  const loadMatches = async () => {
+  const fetchClaims = useCallback(async () => {
+    try {
+      const res = await getMyClaims();
+      setClaims(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      console.error("Failed to fetch claims:", err);
+      showToast("Failed to load your claims", "error");
+    }
+  }, [showToast]);
+
+  const loadMatches = useCallback(async () => {
     try {
       const res = await getAllMatches();
       const unique = [];
@@ -189,7 +278,12 @@ function MatchesPage() {
       setMatches(unique.sort((a, b) => (b.matchPercentage || 0) - (a.matchPercentage || 0)));
     } catch { showToast("Failed to load matches", "error"); }
     finally { setLoading(false); }
-  };
+  }, [showToast]);
+
+  useEffect(() => {
+    loadMatches();
+    fetchClaims();
+  }, [loadMatches, fetchClaims]);
 
   const triggerMatching = async () => {
     setRunning(true);
@@ -203,10 +297,50 @@ function MatchesPage() {
 
   const handleStatusChange = async (id, status) => {
     try {
-      await updateMatchStatus(id, status);
+      const res = await updateMatchStatus(id, status);
+      const updatedMatch = res?.data;
       showToast(`Match ${status.toLowerCase()} successfully`);
-      setMatches(prev => prev.map(m => m.id === id ? { ...m, status } : m));
-    } catch { showToast("Failed to update status", "error"); }
+      setMatches(prev => prev.map(m => m.id === id ? (updatedMatch?.id ? updatedMatch : { ...m, status }) : m));
+
+      // Auto-prompt claim modal only immediately after successful match confirmation,
+      // and never if the user already has a PENDING/APPROVED claim or the item is unavailable.
+      if (status === "CONFIRMED") {
+        const match = updatedMatch?.foundItem ? updatedMatch : matches.find(m => m.id === id);
+        if (match?.foundItem && !isItemUnavailableForClaim(match.foundItem)) {
+          const existingClaim = getClaimForFoundItem(claims, match.foundItem.id);
+          const hasActiveClaim = existingClaim && (existingClaim.status === "PENDING" || existingClaim.status === "APPROVED");
+          if (!hasActiveClaim) {
+            setSelectedFoundItem(match.foundItem);
+            setSelectedPreviousClaim(existingClaim);
+            setIsClaimModalOpen(true);
+          }
+        }
+      }
+    } catch (err) {
+      showToast(err.response?.data?.message || "Failed to update status", "error");
+    }
+  };
+
+  const handleOpenClaimModal = (foundItem, previousClaim = null) => {
+    setSelectedFoundItem(foundItem);
+    setSelectedPreviousClaim(previousClaim);
+    setIsClaimModalOpen(true);
+  };
+
+  const handleCloseClaimModal = () => {
+    setIsClaimModalOpen(false);
+    setSelectedFoundItem(null);
+    setSelectedPreviousClaim(null);
+  };
+
+  const handleClaimSuccess = async () => {
+    showToast("🎉 Claim request submitted with PENDING status!", "success");
+    await fetchClaims();
+  };
+
+  const handleClaimConflict = async (message) => {
+    showToast(message || "Claim could not be submitted", "error");
+    await Promise.all([fetchClaims(), loadMatches()]);
   };
 
   const filtered = filter === "ALL" ? matches : matches.filter(m => m.status === filter);
@@ -289,12 +423,21 @@ function MatchesPage() {
           ) : (
             <div>
               {filtered.map(match => (
-                <MatchCard key={match.id} match={match} onStatusChange={handleStatusChange} />
+                <MatchCard key={match.id} match={match} onStatusChange={handleStatusChange} claims={claims} onClaim={handleOpenClaimModal} />
               ))}
             </div>
           )}
         </div>
       </main>
+
+      <ClaimModal
+        isOpen={isClaimModalOpen}
+        foundItem={selectedFoundItem}
+        previousClaim={selectedPreviousClaim}
+        onClose={handleCloseClaimModal}
+        onSuccess={handleClaimSuccess}
+        onConflict={handleClaimConflict}
+      />
 
       {toast && <div className={`toast toast-${toast.type}`}>{toast.msg}</div>}
     </div>
