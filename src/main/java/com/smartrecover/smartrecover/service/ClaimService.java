@@ -2,13 +2,18 @@ package com.smartrecover.smartrecover.service;
 
 import com.smartrecover.smartrecover.entity.Claim;
 import com.smartrecover.smartrecover.entity.FoundItem;
+import com.smartrecover.smartrecover.entity.LostItem;
+import com.smartrecover.smartrecover.entity.Match;
 import com.smartrecover.smartrecover.entity.Notification;
 import com.smartrecover.smartrecover.entity.User;
 import com.smartrecover.smartrecover.repository.ClaimRepository;
 import com.smartrecover.smartrecover.repository.FoundItemRepository;
+import com.smartrecover.smartrecover.repository.LostItemRepository;
+import com.smartrecover.smartrecover.repository.MatchRepository;
 import com.smartrecover.smartrecover.repository.NotificationRepository;
 import com.smartrecover.smartrecover.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +35,8 @@ public class ClaimService {
     @Autowired private ClaimRepository claimRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private FoundItemRepository foundItemRepository;
+    @Autowired private LostItemRepository lostItemRepository;
+    @Autowired private MatchRepository matchRepository;
     @Autowired private NotificationRepository notificationRepository;
 
     @Transactional
@@ -56,8 +63,15 @@ public class ClaimService {
 
         User user = userRepository.findByEmail(userEmail)
                 .orElseThrow(() -> new NoSuchElementException("User not found"));
-        FoundItem foundItem = foundItemRepository.findById(foundItemId)
+
+        // Lock the found item row to serialize concurrent claim submissions on PostgreSQL
+        FoundItem foundItem = foundItemRepository.findByIdForUpdate(foundItemId)
                 .orElseThrow(() -> new NoSuchElementException("Found item not found: " + foundItemId));
+
+        // Self-claim policy: prevent users from claiming items they themselves reported as found
+        if (foundItem.getReportedBy() != null && foundItem.getReportedBy().getId().equals(user.getId())) {
+            throw new IllegalStateException("You cannot submit a claim for a found item that you reported");
+        }
 
         if ("CLAIMED".equalsIgnoreCase(foundItem.getStatus())
                 || "RETURNED".equalsIgnoreCase(foundItem.getStatus())
@@ -78,7 +92,13 @@ public class ClaimService {
         claim.setStatus("PENDING");
         claim.setAdminRemarks(null);
         claim.setResolvedAt(null);
-        Claim saved = claimRepository.save(claim);
+
+        Claim saved;
+        try {
+            saved = claimRepository.save(claim);
+        } catch (DataIntegrityViolationException e) {
+            throw new IllegalStateException("You already have a pending or approved claim for this item");
+        }
 
         // Notify the person who reported the found item (never fail claim submission if notification fails)
         if (foundItem.getReportedBy() != null) {
@@ -122,7 +142,7 @@ public class ClaimService {
     }
 
     /**
-     * Admin-only: update claim status and notify the claimant.
+     * Admin-only: update claim status, keep item/match statuses consistent, and notify affected users.
      */
     @Transactional
     public Claim updateClaimStatus(Long id, String status, String adminRemarks) {
@@ -141,20 +161,43 @@ public class ClaimService {
         }
 
         if ("APPROVED".equals(normalizedStatus)) {
-            FoundItem fi = claim.getFoundItem();
+            // Lock found item row to prevent concurrent conflicting approvals
+            FoundItem fi = foundItemRepository.findByIdForUpdate(claim.getFoundItem().getId())
+                    .orElse(claim.getFoundItem());
+
             if ("RETURNED".equalsIgnoreCase(fi.getStatus())
                     || claimRepository.existsByFoundItemIdAndStatusAndIdNot(fi.getId(), "APPROVED", claim.getId())) {
                 throw new IllegalStateException("This item already has an approved claim or has been returned");
             }
             fi.setStatus("CLAIMED");
             foundItemRepository.save(fi);
+            claim.setFoundItem(fi);
+
+            // Auto-reject competing PENDING claims for the same found item
+            rejectCompetingPendingClaims(fi, claim.getId());
+
+            // Mark linked confirmed match's lost item as RECOVERED (updates recovery rate)
+            markLinkedLostItemsRecovered(fi.getId(), claim.getClaimant().getId());
+        } else if ("REJECTED".equals(normalizedStatus) && "APPROVED".equals(claim.getStatus())) {
+            FoundItem fi = foundItemRepository.findByIdForUpdate(claim.getFoundItem().getId())
+                    .orElse(claim.getFoundItem());
+            if ("CLAIMED".equalsIgnoreCase(fi.getStatus())) {
+                fi.setStatus("OPEN");
+                foundItemRepository.save(fi);
+                claim.setFoundItem(fi);
+            }
         }
 
         claim.setStatus(normalizedStatus);
         claim.setAdminRemarks(sanitizedRemarks);
         claim.setResolvedAt("PENDING".equals(normalizedStatus) ? null : LocalDateTime.now());
 
-        Claim saved = claimRepository.save(claim);
+        Claim saved;
+        try {
+            saved = claimRepository.save(claim);
+        } catch (DataIntegrityViolationException e) {
+            throw new IllegalStateException("This item already has a conflicting approved claim");
+        }
 
         // Notify the claimant of the decision
         notifySafely(
@@ -167,6 +210,76 @@ public class ClaimService {
         );
 
         return saved;
+    }
+
+    /**
+     * Admin-only: mark an APPROVED claim's found item as physically handed over (RETURNED).
+     */
+    @Transactional
+    public Claim markClaimReturned(Long id, String adminRemarks) {
+        Claim claim = claimRepository.findById(id)
+                .orElseThrow(() -> new NoSuchElementException("Claim not found: " + id));
+        if (!"APPROVED".equals(claim.getStatus())) {
+            throw new IllegalStateException("Only approved claims can be marked as returned");
+        }
+
+        FoundItem fi = foundItemRepository.findByIdForUpdate(claim.getFoundItem().getId())
+                .orElse(claim.getFoundItem());
+        fi.setStatus("RETURNED");
+        foundItemRepository.save(fi);
+        claim.setFoundItem(fi);
+
+        String sanitizedRemarks = adminRemarks == null ? null : adminRemarks.trim();
+        if (sanitizedRemarks != null && !sanitizedRemarks.isEmpty()) {
+            claim.setAdminRemarks(sanitizedRemarks.length() > MAX_ADMIN_REMARKS_LENGTH
+                    ? sanitizedRemarks.substring(0, MAX_ADMIN_REMARKS_LENGTH)
+                    : sanitizedRemarks);
+        }
+        Claim saved = claimRepository.save(claim);
+
+        markLinkedLostItemsRecovered(fi.getId(), claim.getClaimant().getId());
+
+        notifySafely(
+                claim.getClaimant(),
+                "Your item \"" + fi.getItemName() + "\" has been marked as returned. Thank you for using SmartRecover!"
+        );
+
+        return saved;
+    }
+
+    private void rejectCompetingPendingClaims(FoundItem fi, Long approvedClaimId) {
+        List<Claim> competing = claimRepository.findByFoundItemIdAndStatusAndIdNot(
+                fi.getId(), "PENDING", approvedClaimId);
+        if (competing == null || competing.isEmpty()) return;
+
+        LocalDateTime now = LocalDateTime.now();
+        for (Claim other : competing) {
+            other.setStatus("REJECTED");
+            other.setAdminRemarks("Auto-rejected because another verified claim for this item was approved.");
+            other.setResolvedAt(now);
+            claimRepository.save(other);
+            notifySafely(
+                    other.getClaimant(),
+                    "Your claim for \"" + fi.getItemName()
+                            + "\" was closed because another claim was approved by an administrator."
+            );
+        }
+    }
+
+    private void markLinkedLostItemsRecovered(Long foundItemId, Long claimantId) {
+        List<Match> matches = matchRepository.findByFoundItem_Id(foundItemId);
+        if (matches == null || matches.isEmpty()) return;
+
+        for (Match match : matches) {
+            LostItem li = match.getLostItem();
+            if (li == null || "RECOVERED".equalsIgnoreCase(li.getStatus())) continue;
+            boolean isConfirmed = "CONFIRMED".equalsIgnoreCase(match.getStatus());
+            boolean belongsToClaimant = li.getReportedBy() != null && li.getReportedBy().getId().equals(claimantId);
+            if (isConfirmed || belongsToClaimant) {
+                li.setStatus("RECOVERED");
+                lostItemRepository.save(li);
+            }
+        }
     }
 
     private void notifySafely(User recipient, String message) {

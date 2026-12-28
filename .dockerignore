@@ -1,0 +1,25 @@
+.git
+.gitignore
+.gitattributes
+.github
+.vscode
+.idea
+.agents
+.replit
+*.iml
+*.log
+*.env
+.env*
+node_modules
+frontend/node_modules
+frontend/build
+target
+uploads
+attached_assets
+src/main/resources/static
+README.md
+replit.md
+Project Details.md
+SmartRecover_Project_Profile.pdf
+ER-Diagram.svg
+UseCase-Diagram.svg

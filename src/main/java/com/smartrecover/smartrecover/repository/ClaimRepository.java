@@ -22,5 +22,9 @@ public interface ClaimRepository extends JpaRepository<Claim, Long> {
 
     boolean existsByFoundItemIdAndStatusAndIdNot(Long foundItemId, String status, Long id);
 
+    List<Claim> findByFoundItemIdAndStatusAndIdNot(Long foundItemId, String status, Long id);
+
     long countByStatus(String status);
+
+    long countByClaimantId(Long claimantId);
 }

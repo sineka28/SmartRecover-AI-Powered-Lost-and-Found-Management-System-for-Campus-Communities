@@ -1,6 +1,7 @@
 package com.smartrecover.smartrecover.controller;
 
 import com.smartrecover.smartrecover.dto.ApiResponse;
+import com.smartrecover.smartrecover.dto.NotificationDto;
 import com.smartrecover.smartrecover.entity.Notification;
 import com.smartrecover.smartrecover.service.NotificationService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,42 +20,27 @@ public class NotificationController {
     private NotificationService notificationService;
 
     @GetMapping
-    public ResponseEntity<?> getMyNotifications(Authentication authentication) {
-        try {
-            List<Notification> notifications = notificationService.getUserNotifications(authentication.getName());
-            return ResponseEntity.ok(notifications);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<List<NotificationDto>> getMyNotifications(Authentication authentication) {
+        List<NotificationDto> notifications = notificationService.getUserNotifications(authentication.getName())
+                .stream().map(NotificationDto::from).toList();
+        return ResponseEntity.ok(notifications);
     }
 
     @GetMapping("/unread-count")
-    public ResponseEntity<?> getUnreadCount(Authentication authentication) {
-        try {
-            long count = notificationService.getUnreadCount(authentication.getName());
-            return ResponseEntity.ok(Map.of("count", count));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<Map<String, Long>> getUnreadCount(Authentication authentication) {
+        long count = notificationService.getUnreadCount(authentication.getName());
+        return ResponseEntity.ok(Map.of("count", count));
     }
 
     @PutMapping("/{id}/read")
-    public ResponseEntity<?> markAsRead(@PathVariable Long id, Authentication authentication) {
-        try {
-            Notification notification = notificationService.markAsRead(id, authentication.getName());
-            return ResponseEntity.ok(notification);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<NotificationDto> markAsRead(@PathVariable Long id, Authentication authentication) {
+        Notification notification = notificationService.markAsRead(id, authentication.getName());
+        return ResponseEntity.ok(NotificationDto.from(notification));
     }
 
     @PutMapping("/read-all")
-    public ResponseEntity<?> markAllAsRead(Authentication authentication) {
-        try {
-            notificationService.markAllAsRead(authentication.getName());
-            return ResponseEntity.ok(ApiResponse.success("All notifications marked as read", null));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<ApiResponse<Void>> markAllAsRead(Authentication authentication) {
+        notificationService.markAllAsRead(authentication.getName());
+        return ResponseEntity.ok(ApiResponse.success("All notifications marked as read", null));
     }
 }

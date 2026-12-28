@@ -2,150 +2,236 @@ package com.smartrecover.smartrecover.service;
 
 import com.smartrecover.smartrecover.entity.FoundItem;
 import com.smartrecover.smartrecover.entity.LostItem;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
 public class GeminiService {
 
+    private static final Logger log = LoggerFactory.getLogger(GeminiService.class);
+
     @Value("${gemini.api.key:}")
     private String apiKey;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    @Value("${gemini.model:gemini-2.5-flash}")
+    private String model;
 
-    // ── Public API ─────────────────────────────────────────────────────────────
+    private final RestTemplate restTemplate;
 
+    public GeminiService() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5000);
+        factory.setReadTimeout(10000);
+        this.restTemplate = new RestTemplate(factory);
+    }
+
+    public boolean isGeminiConfigured() {
+        return apiKey != null && !apiKey.isBlank();
+    }
+
+    /**
+     * Rule-based deterministic analysis used during bulk matching (fast, no N+1 HTTP calls).
+     */
+    public String analyzeMatchRuleBased(LostItem lostItem, FoundItem foundItem) {
+        return ruleBasedAnalysis(lostItem, foundItem);
+    }
+
+    /**
+     * On-demand match analysis: calls Gemini when configured, otherwise returns transparent rule-based analysis.
+     */
     public String analyzeMatch(LostItem lostItem, FoundItem foundItem) {
-        if (apiKey != null && !apiKey.isBlank()) {
+        if (isGeminiConfigured()) {
             try {
-                return callGeminiApi(lostItem, foundItem);
+                String response = callGeminiApi(lostItem, foundItem);
+                if (response != null && !response.isBlank()) {
+                    return response;
+                }
             } catch (Exception e) {
-                // Fall through to rule-based
+                log.warn("Gemini match explanation unavailable ({}); using rule-based analysis",
+                        e.getClass().getSimpleName());
             }
         }
         return ruleBasedAnalysis(lostItem, foundItem);
     }
 
     /**
-     * Returns a 0-100 confidence score using keyword-overlap semantic matching.
-     * Used by MatchService to populate aiConfidenceScore.
+     * Weighted heuristic confidence score (0-100). This is NOT proof of ownership.
+     * Combines name, category, color, location, description, and date proximity.
      */
-    public double calculateAiConfidence(LostItem lostItem, FoundItem foundItem) {
-        return semanticScore(lostItem, foundItem);
+    public double semanticScore(LostItem lostItem, FoundItem foundItem) {
+        int score = 0;
+
+        // Item Name (up to 30 pts)
+        score += nameMatchScore(lostItem.getItemName(), foundItem.getItemName());
+
+        // Category (20 pts)
+        if (exactMatch(lostItem.getCategory(), foundItem.getCategory())) score += 20;
+
+        // Color (15 pts)
+        if (exactMatch(lostItem.getColor(), foundItem.getColor())) score += 15;
+
+        // Location (15 pts)
+        if (exactMatch(lostItem.getLocation(), foundItem.getLocation())) score += 15;
+
+        // Description keyword overlap (up to 10 pts)
+        score += keywordOverlapScore(lostItem.getDescription(), foundItem.getDescription(), 10);
+
+        // Date Proximity (up to 10 pts)
+        score += dateProximityScore(lostItem, foundItem);
+
+        return Math.min(score, 100);
     }
 
-    // ── Gemini API ─────────────────────────────────────────────────────────────
+    /**
+     * Normalized coverage ratio (0-100) showing how many attributes were actually present & comparable.
+     * Distinct from matchPercentage so the UI never displays a misleading duplicated metric.
+     */
+    public double calculateAiConfidence(LostItem lostItem, FoundItem foundItem) {
+        int available = 0;
+        int total = 6;
+        if (hasText(lostItem.getItemName()) && hasText(foundItem.getItemName())) available++;
+        if (hasText(lostItem.getCategory()) && hasText(foundItem.getCategory())) available++;
+        if (hasText(lostItem.getColor()) && hasText(foundItem.getColor())) available++;
+        if (hasText(lostItem.getLocation()) && hasText(foundItem.getLocation())) available++;
+        if (hasText(lostItem.getDescription()) && hasText(foundItem.getDescription())) available++;
+        if (lostItem.getLostDate() != null && foundItem.getFoundDate() != null) available++;
+
+        double completeness = (double) available / total;
+        double rawScore = semanticScore(lostItem, foundItem);
+        return Math.round((rawScore * (0.5 + 0.5 * completeness)) * 10.0) / 10.0;
+    }
+
+    // ── Gemini API (secure header, never URL query param) ──────────────────────
 
     private String callGeminiApi(LostItem lostItem, FoundItem foundItem) {
-        String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=" + apiKey;
-
-        String prompt = String.format(
-            "You are an AI assistant for a campus lost & found system. Analyze if these two items are likely the same item.\n\n" +
-            "LOST ITEM:\n  Name: %s\n  Category: %s\n  Color: %s\n  Location: %s\n  Description: %s\n\n" +
-            "FOUND ITEM:\n  Name: %s\n  Category: %s\n  Color: %s\n  Location: %s\n  Description: %s\n\n" +
-            "Provide a concise analysis:\n" +
-            "1. Match Confidence: X%% (be precise)\n" +
-            "2. Matching factors: list what matches\n" +
-            "3. Differing factors: list what differs\n" +
-            "4. Verdict: Highly Likely / Possible / Unlikely\n" +
-            "Keep the response under 200 words.",
-            safe(lostItem.getItemName()), safe(lostItem.getCategory()),
-            safe(lostItem.getColor()), safe(lostItem.getLocation()), safe(lostItem.getDescription()),
-            safe(foundItem.getItemName()), safe(foundItem.getCategory()),
-            safe(foundItem.getColor()), safe(foundItem.getLocation()), safe(foundItem.getDescription())
+        String url = String.format(
+                "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent",
+                model
         );
 
-        Map<String, Object> body = new HashMap<>();
-        body.put("contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))));
+        String prompt = String.format(
+                "You are assisting a campus lost & found system. Compare these two items factually. " +
+                "Never state that a match proves ownership — always advise manual verification.\n\n" +
+                "LOST ITEM:\n  Name: %s\n  Category: %s\n  Color: %s\n  Location: %s\n  Date: %s\n  Description: %s\n\n" +
+                "FOUND ITEM:\n  Name: %s\n  Category: %s\n  Color: %s\n  Location: %s\n  Date: %s\n  Description: %s\n\n" +
+                "Return a concise comparison under 180 words covering matching factors, differences, and a reminder to verify ownership.",
+                safe(lostItem.getItemName()), safe(lostItem.getCategory()),
+                safe(lostItem.getColor()), safe(lostItem.getLocation()),
+                lostItem.getLostDate() != null ? lostItem.getLostDate().toString() : "N/A",
+                safe(lostItem.getDescription()),
+                safe(foundItem.getItemName()), safe(foundItem.getCategory()),
+                safe(foundItem.getColor()), safe(foundItem.getLocation()),
+                foundItem.getFoundDate() != null ? foundItem.getFoundDate().toString() : "N/A",
+                safe(foundItem.getDescription())
+        );
 
-        try {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("x-goog-api-key", apiKey.trim());
+
+        Map<String, Object> body = Map.of(
+                "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt))))
+        );
+
+        HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> response = restTemplate.postForObject(url, entity, Map.class);
+        if (response != null) {
             @SuppressWarnings("unchecked")
-            Map<String, Object> response = restTemplate.postForObject(url, body, Map.class);
-            if (response != null) {
+            List<Map<String, Object>> candidates = (List<Map<String, Object>>) response.get("candidates");
+            if (candidates != null && !candidates.isEmpty()) {
                 @SuppressWarnings("unchecked")
-                List<Map<String, Object>> candidates = (List<Map<String, Object>>) response.get("candidates");
-                if (candidates != null && !candidates.isEmpty()) {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> content = (Map<String, Object>) candidates.get(0).get("content");
+                Map<String, Object> content = (Map<String, Object>) candidates.get(0).get("content");
+                if (content != null) {
                     @SuppressWarnings("unchecked")
                     List<Map<String, Object>> parts = (List<Map<String, Object>>) content.get("parts");
-                    if (parts != null && !parts.isEmpty()) {
-                        return "🤖 Gemini AI Analysis\n\n" + parts.get(0).get("text");
+                    if (parts != null && !parts.isEmpty() && parts.get(0).get("text") != null) {
+                        return "Gemini AI Comparison\n\n" + parts.get(0).get("text").toString().trim();
                     }
                 }
             }
-        } catch (Exception e) {
-            // Fall through
         }
-        return ruleBasedAnalysis(lostItem, foundItem);
+        return null;
     }
 
-    // ── Rule-Based Analysis ────────────────────────────────────────────────────
+    // ── Deterministic Rule-Based Analysis ──────────────────────────────────────
 
     private String ruleBasedAnalysis(LostItem lostItem, FoundItem foundItem) {
         StringBuilder sb = new StringBuilder();
         int score = 0;
 
-        sb.append("🤖 AI Match Analysis\n\n");
+        sb.append("Rule-Based Match Analysis (Weighted Heuristic — Not Proof of Ownership)\n\n");
         sb.append("Factor-by-factor breakdown:\n");
 
-        // Name matching (up to 35 pts)
         int nameScore = nameMatchScore(lostItem.getItemName(), foundItem.getItemName());
         score += nameScore;
-        if (nameScore >= 35) sb.append("✅ Item names match exactly (35 pts)\n");
-        else if (nameScore >= 20) sb.append("⚡ Item names share key words (20 pts)\n");
-        else if (nameScore > 0)  sb.append("⚡ Item names partially overlap (").append(nameScore).append(" pts)\n");
-        else                      sb.append("❌ Item names differ\n");
+        if (nameScore >= 30) sb.append("✅ Item Name: Exact match (30 pts)\n");
+        else if (nameScore >= 15) sb.append("⚡ Item Name: Shares key words (+").append(nameScore).append(" pts)\n");
+        else if (nameScore > 0) sb.append("⚡ Item Name: Partial overlap (+").append(nameScore).append(" pts)\n");
+        else sb.append("❌ Item Name: Different\n");
 
-        // Category matching (20 pts)
         if (exactMatch(lostItem.getCategory(), foundItem.getCategory())) {
             score += 20;
-            sb.append("✅ Same category (20 pts)\n");
+            sb.append("✅ Category: Match (20 pts)\n");
         } else {
-            sb.append("❌ Different categories\n");
+            sb.append("❌ Category: Different\n");
         }
 
-        // Color matching (20 pts)
-        if (lostItem.getColor() == null || foundItem.getColor() == null) {
-            sb.append("⚠️  Color info missing\n");
+        if (!hasText(lostItem.getColor()) || !hasText(foundItem.getColor())) {
+            sb.append("⚠️ Color: Missing on one or both items\n");
         } else if (exactMatch(lostItem.getColor(), foundItem.getColor())) {
-            score += 20;
-            sb.append("✅ Same color (20 pts)\n");
+            score += 15;
+            sb.append("✅ Color: Match (15 pts)\n");
         } else {
-            sb.append("❌ Different colors\n");
+            sb.append("❌ Color: Different\n");
         }
 
-        // Location matching (15 pts)
         if (exactMatch(lostItem.getLocation(), foundItem.getLocation())) {
             score += 15;
-            sb.append("✅ Same location (15 pts)\n");
+            sb.append("✅ Location: Match (15 pts)\n");
         } else {
-            sb.append("❌ Different locations\n");
+            sb.append("❌ Location: Different\n");
         }
 
-        // Description keyword overlap (10 pts)
         int descScore = keywordOverlapScore(lostItem.getDescription(), foundItem.getDescription(), 10);
+        score += descScore;
         if (descScore > 0) {
-            score += descScore;
-            sb.append("✅ Description keywords match (+").append(descScore).append(" pts)\n");
+            sb.append("✅ Description: Shared keywords (+").append(descScore).append(" pts)\n");
+        } else {
+            sb.append("❌ Description: No significant keyword overlap\n");
+        }
+
+        int dateScore = dateProximityScore(lostItem, foundItem);
+        score += dateScore;
+        if (lostItem.getLostDate() == null || foundItem.getFoundDate() == null) {
+            sb.append("⚠️ Date Range: Missing date on one or both items\n");
+        } else if (dateScore > 0) {
+            sb.append("✅ Date Range: Found within close range (+").append(dateScore).append(" pts)\n");
+        } else {
+            sb.append("❌ Date Range: Dates are far apart or found before lost\n");
         }
 
         score = Math.min(score, 100);
-
-        sb.append("\n📊 Match Score: ").append(score).append("%\n");
+        sb.append("\nWeighted Score: ").append(score).append("%\n");
 
         if (score >= 80) {
-            sb.append("🎯 Verdict: Highly likely to be the same item — recommend verification.");
+            sb.append("Note: Strong attribute similarity. Confirm the match and submit ownership verification for admin review.");
         } else if (score >= 60) {
-            sb.append("🔍 Verdict: Possible match — further verification recommended.");
-        } else if (score >= 40) {
-            sb.append("⚠️  Verdict: Low confidence match — may or may not be the same item.");
+            sb.append("Note: Moderate similarity. Review details carefully and provide proof of ownership if claiming.");
         } else {
-            sb.append("❌ Verdict: Items are unlikely to be the same.");
+            sb.append("Note: Low similarity. Treat cautiously and verify details before taking action.");
         }
 
         return sb.toString();
@@ -153,54 +239,24 @@ public class GeminiService {
 
     // ── Scoring Helpers ────────────────────────────────────────────────────────
 
-    /**
-     * Full semantic score 0-100 used for matchPercentage.
-     */
-    public double semanticScore(LostItem lostItem, FoundItem foundItem) {
-        int score = 0;
-
-        // Name (up to 35)
-        score += nameMatchScore(lostItem.getItemName(), foundItem.getItemName());
-
-        // Category (20)
-        if (exactMatch(lostItem.getCategory(), foundItem.getCategory())) score += 20;
-
-        // Color (20)
-        if (exactMatch(lostItem.getColor(), foundItem.getColor())) score += 20;
-
-        // Location (15)
-        if (exactMatch(lostItem.getLocation(), foundItem.getLocation())) score += 15;
-
-        // Description bonus (10)
-        score += keywordOverlapScore(lostItem.getDescription(), foundItem.getDescription(), 10);
-
-        return Math.min(score, 100);
-    }
-
-    /**
-     * Name matching: exact = 35, keyword overlap = 5–20, substring = 10.
-     */
     private int nameMatchScore(String a, String b) {
-        if (a == null || b == null) return 0;
+        if (!hasText(a) || !hasText(b)) return 0;
         String an = a.trim().toLowerCase();
         String bn = b.trim().toLowerCase();
-        if (an.equals(bn)) return 35;
-        if (an.contains(bn) || bn.contains(an)) return 20;
-        // keyword overlap
+        if (an.equals(bn)) return 30;
+        if (an.contains(bn) || bn.contains(an)) return 18;
         Set<String> aWords = significantWords(an);
         Set<String> bWords = significantWords(bn);
+        if (aWords.isEmpty() || bWords.isEmpty()) return 0;
         Set<String> common = new HashSet<>(aWords);
         common.retainAll(bWords);
         if (common.isEmpty()) return 0;
         double overlapRatio = (double) common.size() / Math.min(aWords.size(), bWords.size());
-        return (int) Math.round(overlapRatio * 20); // up to 20
+        return (int) Math.round(overlapRatio * 18);
     }
 
-    /**
-     * Keyword overlap for description / free text, capped at maxPts.
-     */
     private int keywordOverlapScore(String a, String b, int maxPts) {
-        if (a == null || b == null || a.isBlank() || b.isBlank()) return 0;
+        if (!hasText(a) || !hasText(b)) return 0;
         Set<String> aW = significantWords(a.toLowerCase());
         Set<String> bW = significantWords(b.toLowerCase());
         if (aW.isEmpty() || bW.isEmpty()) return 0;
@@ -211,22 +267,38 @@ public class GeminiService {
         return (int) Math.min(Math.round(ratio * maxPts), maxPts);
     }
 
-    /** Tokenise into meaningful words (filter stop words, short tokens). */
+    private int dateProximityScore(LostItem lostItem, FoundItem foundItem) {
+        if (lostItem.getLostDate() == null || foundItem.getFoundDate() == null) return 0;
+        long days = ChronoUnit.DAYS.between(lostItem.getLostDate(), foundItem.getFoundDate());
+        if (days < 0) return 0; // found before it was lost
+        if (days <= 1) return 10;
+        if (days <= 3) return 8;
+        if (days <= 7) return 5;
+        if (days <= 14) return 2;
+        return 0;
+    }
+
     private Set<String> significantWords(String text) {
         if (text == null) return Collections.emptySet();
         Set<String> stopWords = Set.of(
-            "the","a","an","in","on","at","for","with","of","and","or","is","it",
-            "my","i","was","to","from","near","this","that","have","has","been"
+                "the", "a", "an", "in", "on", "at", "for", "with", "of", "and", "or", "is", "it",
+                "my", "i", "was", "to", "from", "near", "this", "that", "have", "has", "been"
         );
         return Arrays.stream(text.split("[\\s,;.!?/\\-]+"))
-            .filter(w -> w.length() > 2 && !stopWords.contains(w))
-            .collect(Collectors.toSet());
+                .filter(w -> w.length() > 2 && !stopWords.contains(w))
+                .collect(Collectors.toSet());
     }
 
     private boolean exactMatch(String a, String b) {
-        if (a == null || b == null) return false;
+        if (!hasText(a) || !hasText(b)) return false;
         return a.trim().equalsIgnoreCase(b.trim());
     }
 
-    private String safe(String v) { return v != null ? v : "N/A"; }
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private String safe(String v) {
+        return v != null ? v : "N/A";
+    }
 }

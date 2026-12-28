@@ -1,8 +1,11 @@
 package com.smartrecover.smartrecover.controller;
 
 import com.smartrecover.smartrecover.dto.ApiResponse;
+import com.smartrecover.smartrecover.dto.UpdateProfileRequest;
+import com.smartrecover.smartrecover.dto.UserProfileDto;
 import com.smartrecover.smartrecover.entity.User;
 import com.smartrecover.smartrecover.service.UserService;
+import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -21,69 +24,49 @@ public class UserController {
     // ── Current-user endpoints (any authenticated user) ──────────────────────
 
     @GetMapping("/me")
-    public ResponseEntity<?> getCurrentUser(Authentication authentication) {
-        try {
-            User user = userService.getUserByEmail(authentication.getName());
-            return ResponseEntity.ok(user);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<UserProfileDto> getCurrentUser(Authentication authentication) {
+        User user = userService.getUserByEmail(authentication.getName());
+        return ResponseEntity.ok(UserProfileDto.from(user));
     }
 
     @PutMapping("/me")
-    public ResponseEntity<?> updateCurrentUser(@RequestBody User patch, Authentication authentication) {
-        try {
-            User current = userService.getUserByEmail(authentication.getName());
-            User updated = userService.updateUser(current.getId(), patch);
-            return ResponseEntity.ok(updated);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<UserProfileDto> updateCurrentUser(@Valid @RequestBody UpdateProfileRequest patch,
+                                                            Authentication authentication) {
+        User current = userService.getUserByEmail(authentication.getName());
+        User updated = userService.updateUserProfile(current.getId(), patch);
+        return ResponseEntity.ok(UserProfileDto.from(updated));
     }
 
     // ── Admin-only endpoints ─────────────────────────────────────────────────
 
     @GetMapping
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<?> getAllUsers() {
-        try {
-            List<User> users = userService.getAllUsers();
-            return ResponseEntity.ok(users);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<List<UserProfileDto>> getAllUsers() {
+        List<UserProfileDto> users = userService.getAllUsers().stream()
+                .map(UserProfileDto::from)
+                .toList();
+        return ResponseEntity.ok(users);
     }
 
     @GetMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<?> getUserById(@PathVariable Long id) {
-        try {
-            User user = userService.getUserById(id);
-            return ResponseEntity.ok(user);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<UserProfileDto> getUserById(@PathVariable Long id) {
+        User user = userService.getUserById(id);
+        return ResponseEntity.ok(UserProfileDto.from(user));
     }
 
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<?> updateUser(@PathVariable Long id, @RequestBody User user) {
-        try {
-            User updated = userService.updateUser(id, user);
-            return ResponseEntity.ok(updated);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<UserProfileDto> updateUser(@PathVariable Long id,
+                                                     @Valid @RequestBody UpdateProfileRequest patch) {
+        User updated = userService.updateUserProfile(id, patch);
+        return ResponseEntity.ok(UserProfileDto.from(updated));
     }
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<?> deleteUser(@PathVariable Long id) {
-        try {
-            userService.deleteUser(id);
-            return ResponseEntity.ok(ApiResponse.success("User deleted", null));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<ApiResponse<Void>> deleteUser(@PathVariable Long id) {
+        userService.deleteUser(id);
+        return ResponseEntity.ok(ApiResponse.success("User deleted", null));
     }
 }

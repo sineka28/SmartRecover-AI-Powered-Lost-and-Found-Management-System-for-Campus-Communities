@@ -1,6 +1,10 @@
 package com.smartrecover.smartrecover.controller;
 
+import com.smartrecover.smartrecover.dto.ClaimDto;
+import com.smartrecover.smartrecover.dto.PublicUserDto;
 import com.smartrecover.smartrecover.entity.Claim;
+import com.smartrecover.smartrecover.entity.FoundItem;
+import com.smartrecover.smartrecover.entity.User;
 import com.smartrecover.smartrecover.service.ClaimService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -12,15 +16,15 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class ClaimControllerTest {
@@ -28,14 +32,27 @@ class ClaimControllerTest {
     @Mock private ClaimService claimService;
     @InjectMocks private ClaimController claimController;
 
-    private final Authentication auth =
-            new UsernamePasswordAuthenticationToken("alice@campus.edu", "n/a");
+    private final Authentication studentAuth = new UsernamePasswordAuthenticationToken(
+            "alice@campus.edu", "n/a", List.of(new SimpleGrantedAuthority("ROLE_STUDENT")));
 
     @Test
-    void submitClaim_returnsCreatedAndIgnoresClientSuppliedStatus() {
+    void submitClaim_returnsCreatedDtoWithoutPrivatePiiAndIgnoresClientStatus() {
+        User alice = new User();
+        alice.setId(1L);
+        alice.setName("Alice");
+        alice.setEmail("alice@campus.edu");
+        alice.setPhone("555-0100");
+        alice.setRegNo("CS001");
+
+        FoundItem item = new FoundItem();
+        item.setId(10L);
+        item.setItemName("Blue Backpack");
+
         Claim created = new Claim();
         created.setId(42L);
         created.setStatus("PENDING");
+        created.setClaimant(alice);
+        created.setFoundItem(item);
 
         when(claimService.submitClaim(10L, "My initials are inside the pocket.", "alice@campus.edu"))
                 .thenReturn(created);
@@ -43,12 +60,14 @@ class ClaimControllerTest {
         Map<String, Object> body = new HashMap<>();
         body.put("foundItemId", 10);
         body.put("verificationDetails", "My initials are inside the pocket.");
-        body.put("status", "APPROVED"); // must be ignored
+        body.put("status", "APPROVED");
 
-        ResponseEntity<?> response = claimController.submitClaim(body, auth);
+        ResponseEntity<?> response = claimController.submitClaim(body, studentAuth);
 
         assertEquals(HttpStatus.CREATED, response.getStatusCode());
-        assertEquals(created, response.getBody());
+        ClaimDto dto = assertInstanceOf(ClaimDto.class, response.getBody());
+        assertEquals("PENDING", dto.status());
+        assertInstanceOf(PublicUserDto.class, dto.claimant()); // never exposes phone/email/regNo
         verify(claimService).submitClaim(10L, "My initials are inside the pocket.", "alice@campus.edu");
     }
 
@@ -66,13 +85,13 @@ class ClaimControllerTest {
     void submitClaim_returnsBadRequestForMissingOrInvalidFoundItemId() {
         ResponseEntity<?> missing = claimController.submitClaim(
                 Map.of("verificationDetails", "Valid proof text"),
-                auth
+                studentAuth
         );
         assertEquals(HttpStatus.BAD_REQUEST, missing.getStatusCode());
 
         ResponseEntity<?> nonNumeric = claimController.submitClaim(
                 Map.of("foundItemId", "abc", "verificationDetails", "Valid proof text"),
-                auth
+                studentAuth
         );
         assertEquals(HttpStatus.BAD_REQUEST, nonNumeric.getStatusCode());
         verifyNoInteractions(claimService);
@@ -85,7 +104,7 @@ class ClaimControllerTest {
 
         ResponseEntity<?> response = claimController.submitClaim(
                 Map.of("foundItemId", 10, "verificationDetails", "Valid ownership proof details"),
-                auth
+                studentAuth
         );
         assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
     }
@@ -97,7 +116,7 @@ class ClaimControllerTest {
         when(claimService.getClaimById(2L, "alice@campus.edu"))
                 .thenThrow(new NoSuchElementException("Claim not found"));
 
-        assertEquals(HttpStatus.FORBIDDEN, claimController.getClaimById(1L, auth).getStatusCode());
-        assertEquals(HttpStatus.NOT_FOUND, claimController.getClaimById(2L, auth).getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, claimController.getClaimById(1L, studentAuth).getStatusCode());
+        assertEquals(HttpStatus.NOT_FOUND, claimController.getClaimById(2L, studentAuth).getStatusCode());
     }
 }

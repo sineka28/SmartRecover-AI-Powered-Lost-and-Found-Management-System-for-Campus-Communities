@@ -1,11 +1,13 @@
 package com.smartrecover.smartrecover.controller;
 
 import com.smartrecover.smartrecover.dto.ApiResponse;
+import com.smartrecover.smartrecover.dto.FoundItemDto;
 import com.smartrecover.smartrecover.entity.FoundItem;
 import com.smartrecover.smartrecover.entity.User;
 import com.smartrecover.smartrecover.service.FoundItemService;
 import com.smartrecover.smartrecover.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -23,69 +25,45 @@ public class FoundItemController {
     private UserService userService;
 
     @PostMapping
-    public ResponseEntity<?> addFoundItem(@RequestBody FoundItem foundItem,
-                                           Authentication authentication) {
-        try {
-            String email = authentication.getName();
-            FoundItem saved = foundItemService.saveFoundItem(foundItem, email);
-            return ResponseEntity.ok(saved);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<FoundItemDto> addFoundItem(@RequestBody FoundItem foundItem,
+                                                     Authentication authentication) {
+        FoundItem saved = foundItemService.saveFoundItem(foundItem, authentication.getName());
+        return ResponseEntity.status(HttpStatus.CREATED).body(FoundItemDto.from(saved));
     }
 
     @GetMapping
-    public ResponseEntity<?> getAllFoundItems() {
-        try {
-            List<FoundItem> items = foundItemService.getAllFoundItems();
-            return ResponseEntity.ok(items);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<List<FoundItemDto>> getAllFoundItems() {
+        List<FoundItemDto> items = foundItemService.getAllFoundItems().stream()
+                .map(FoundItemDto::from)
+                .toList();
+        return ResponseEntity.ok(items);
     }
 
-    /** Returns only the items reported by the currently authenticated user. */
     @GetMapping("/my")
-    public ResponseEntity<?> getMyFoundItems(Authentication authentication) {
-        try {
-            User currentUser = userService.getUserByEmail(authentication.getName());
-            List<FoundItem> items = foundItemService.getFoundItemsByUser(currentUser.getId());
-            return ResponseEntity.ok(items);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<List<FoundItemDto>> getMyFoundItems(Authentication authentication) {
+        User currentUser = userService.getUserByEmail(authentication.getName());
+        List<FoundItemDto> items = foundItemService.getFoundItemsByUser(currentUser.getId()).stream()
+                .map(FoundItemDto::from)
+                .toList();
+        return ResponseEntity.ok(items);
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<?> getFoundItemById(@PathVariable Long id) {
-        try {
-            FoundItem item = foundItemService.getFoundItemById(id);
-            return ResponseEntity.ok(item);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<FoundItemDto> getFoundItemById(@PathVariable Long id) {
+        return ResponseEntity.ok(FoundItemDto.from(foundItemService.getFoundItemById(id)));
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<?> updateFoundItem(@PathVariable Long id,
-                                              @RequestBody FoundItem foundItem,
-                                              Authentication authentication) {
-        try {
-            String email = authentication.getName();
-            FoundItem updated = foundItemService.updateFoundItem(id, foundItem, email);
-            return ResponseEntity.ok(updated);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<FoundItemDto> updateFoundItem(@PathVariable Long id,
+                                                        @RequestBody FoundItem foundItem,
+                                                        Authentication authentication) {
+        FoundItem updated = foundItemService.updateFoundItem(id, foundItem, authentication.getName());
+        return ResponseEntity.ok(FoundItemDto.from(updated));
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<?> deleteFoundItem(@PathVariable Long id, Authentication authentication) {
-        try {
-            foundItemService.deleteFoundItem(id, authentication.getName());
-            return ResponseEntity.ok(ApiResponse.success("Found item deleted", null));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
-        }
+    public ResponseEntity<ApiResponse<Void>> deleteFoundItem(@PathVariable Long id, Authentication authentication) {
+        foundItemService.deleteFoundItem(id, authentication.getName());
+        return ResponseEntity.ok(ApiResponse.success("Found item deleted", null));
     }
 }

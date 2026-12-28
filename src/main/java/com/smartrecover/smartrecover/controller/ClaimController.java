@@ -1,6 +1,7 @@
 package com.smartrecover.smartrecover.controller;
 
 import com.smartrecover.smartrecover.dto.ApiResponse;
+import com.smartrecover.smartrecover.dto.ClaimDto;
 import com.smartrecover.smartrecover.entity.Claim;
 import com.smartrecover.smartrecover.service.ClaimService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,7 +45,7 @@ public class ClaimController {
             // Ignore any client-supplied status/claimant fields; ClaimService always sets status to PENDING.
             Claim claim = claimService.submitClaim(foundItemId, verificationDetails,
                     authentication.getName());
-            return ResponseEntity.status(HttpStatus.CREATED).body(claim);
+            return ResponseEntity.status(HttpStatus.CREATED).body(ClaimDto.from(claim, false));
         } catch (Exception e) {
             return mapException(e);
         }
@@ -57,7 +58,9 @@ public class ClaimController {
                     .body(ApiResponse.error("Authentication required"));
         }
         try {
-            List<Claim> claims = claimService.getUserClaims(authentication.getName());
+            List<ClaimDto> claims = claimService.getUserClaims(authentication.getName()).stream()
+                    .map(c -> ClaimDto.from(c, false))
+                    .toList();
             return ResponseEntity.ok(claims);
         } catch (Exception e) {
             return mapException(e);
@@ -71,8 +74,10 @@ public class ClaimController {
                     .body(ApiResponse.error("Authentication required"));
         }
         try {
+            boolean isAdmin = authentication.getAuthorities().stream()
+                    .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
             Claim claim = claimService.getClaimById(id, authentication.getName());
-            return ResponseEntity.ok(claim);
+            return ResponseEntity.ok(ClaimDto.from(claim, isAdmin));
         } catch (Exception e) {
             return mapException(e);
         }
@@ -84,7 +89,9 @@ public class ClaimController {
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<?> getAllClaims() {
         try {
-            List<Claim> claims = claimService.getAllClaims();
+            List<ClaimDto> claims = claimService.getAllClaims().stream()
+                    .map(c -> ClaimDto.from(c, true))
+                    .toList();
             return ResponseEntity.ok(claims);
         } catch (Exception e) {
             return mapException(e);
@@ -102,7 +109,20 @@ public class ClaimController {
             String status = body.get("status");
             String remarks = body.get("adminRemarks");
             Claim claim = claimService.updateClaimStatus(id, status, remarks);
-            return ResponseEntity.ok(claim);
+            return ResponseEntity.ok(ClaimDto.from(claim, true));
+        } catch (Exception e) {
+            return mapException(e);
+        }
+    }
+
+    @PutMapping("/{id}/return")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<?> markReturned(@PathVariable Long id,
+                                          @RequestBody(required = false) Map<String, String> body) {
+        try {
+            String remarks = body != null ? body.get("adminRemarks") : null;
+            Claim claim = claimService.markClaimReturned(id, remarks);
+            return ResponseEntity.ok(ClaimDto.from(claim, true));
         } catch (Exception e) {
             return mapException(e);
         }
@@ -128,7 +148,7 @@ public class ClaimController {
             return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
         }
         if (e instanceof AccessDeniedException) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error(e.getMessage()));
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiResponse.error("Access denied"));
         }
         if (e instanceof NoSuchElementException) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(ApiResponse.error(e.getMessage()));
@@ -136,6 +156,7 @@ public class ClaimController {
         if (e instanceof IllegalStateException) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiResponse.error(e.getMessage()));
         }
-        return ResponseEntity.badRequest().body(ApiResponse.error(e.getMessage()));
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(ApiResponse.error("Unable to process claim request"));
     }
 }

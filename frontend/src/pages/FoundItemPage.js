@@ -29,19 +29,22 @@ function FoundItemPage() {
 
   const showToast = (msg, type = "success") => { setToast({ msg, type }); setTimeout(() => setToast(null), 3500); };
 
-  const handleImageChange = async (e) => {
+  const handleImageChange = (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    const allowed = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"];
+    if (!allowed.includes(file.type)) {
+      showToast("Only JPG, PNG, WEBP, and GIF images are allowed", "error");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showToast("Image must be 5MB or smaller", "error");
+      return;
+    }
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
-    setAnalyzing(true);
-    setAiAnalysis(null);
-    await new Promise(r => setTimeout(r, 1800));
     setAnalyzing(false);
-    setAiAnalysis({
-      detected: ["Object identified", "Colour profile extracted", "Brand detection attempted", "Damage assessment complete"],
-      suggestion: "Vision Agent has analyzed the image — fill in the details below for best matching results.",
-    });
+    setAiAnalysis(null);
   };
 
   const handleEnhanceDescription = async () => {
@@ -62,7 +65,7 @@ function FoundItemPage() {
       let imageUrl = null;
       if (imageFile) { const u = await uploadFile(imageFile); imageUrl = u.data.url; }
       await addFoundItem({ ...formData, imageUrl });
-      showToast("🔍 Found item reported! AI is searching for matches...", "success");
+      showToast("🔍 Found item reported! Potential matches have been checked.", "success");
       setTimeout(() => navigate("/matches"), 1500);
     } catch (err) {
       showToast(err.response?.data?.message || "Failed to submit report", "error");
@@ -85,7 +88,7 @@ function FoundItemPage() {
             </div>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 340px", gap: 22, maxWidth: 1100 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(280px,1fr))", gap: 22, maxWidth: 1100 }}>
 
             {/* Main Form */}
             <div style={{ background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 18, padding: 28 }}>
@@ -96,7 +99,7 @@ function FoundItemPage() {
                   <div style={{ fontSize: 13, fontWeight: 700, color: "#6ee7b7" }}>AI Multi-Agent System Active</div>
                   <div style={{ fontSize: 11, color: "#64748b" }}>Vision + Description + Matching agents will process your report</div>
                 </div>
-                <div style={{ marginLeft: "auto", display: "flex", align: "center", gap: 5 }}>
+                <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 5 }}>
                   <span className="status-ping" />
                 </div>
               </div>
@@ -163,8 +166,8 @@ function FoundItemPage() {
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
                   <div style={{ width: 38, height: 38, borderRadius: 11, background: "rgba(34,211,238,0.14)", border: "1px solid rgba(34,211,238,0.3)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 18, boxShadow: "0 0 12px rgba(34,211,238,0.15)" }}>👁️</div>
                   <div>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: "#f1f5f9", fontFamily: "'Space Grotesk',sans-serif" }}>Vision Agent</div>
-                    <div style={{ fontSize: 11, color: "#22d3ee", fontWeight: 600 }}>Gemini Vision Ready</div>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: "#f1f5f9", fontFamily: "'Space Grotesk',sans-serif" }}>Item Photo</div>
+                    <div style={{ fontSize: 11, color: "#94a3b8", fontWeight: 600 }}>AI image analysis unavailable · stored for manual review</div>
                   </div>
                 </div>
 

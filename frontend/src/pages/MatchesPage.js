@@ -9,7 +9,7 @@ import ClaimModal, {
 import { getAllMatches, findMatches, updateMatchStatus } from "../api/matchApi";
 import { getMyClaims } from "../api/claimApi";
 
-const MATCH_FACTORS = ["Object Type", "Color", "Category", "Brand", "Location", "Date Range", "Description"];
+const MATCH_FACTORS = ["Item Name", "Category", "Color", "Location", "Description", "Date Range"];
 
 function ConfidenceBar({ pct }) {
   const color = pct >= 80 ? "#10b981" : pct >= 60 ? "#f59e0b" : "#ef4444";
@@ -35,8 +35,8 @@ function MatchCard({ match, onStatusChange, claims, onClaim }) {
 
   const parsedFactors = MATCH_FACTORS.map(factor => {
     const reason = match.matchReason || "";
-    const matched = reason.toLowerCase().includes(factor.toLowerCase()) &&
-      (reason.includes("✅") || reason.includes("match"));
+    const line = reason.split("\n").find(l => l.toLowerCase().includes(factor.toLowerCase())) || "";
+    const matched = line.includes("✅") || line.includes("⚡");
     return { factor, matched };
   });
 
@@ -151,7 +151,7 @@ function MatchCard({ match, onStatusChange, claims, onClaim }) {
         </div>
 
         {/* Items comparison */}
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 48px 1fr", gap: 10, marginBottom: 18, alignItems: "center" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 12, marginBottom: 18, alignItems: "stretch" }}>
           {/* Lost Item */}
           <div style={{ padding: "14px 16px", background: "rgba(99,102,241,0.07)", border: "1px solid rgba(99,102,241,0.15)", borderRadius: 14 }}>
             <div style={{ fontSize: 10, fontWeight: 700, color: "#818cf8", letterSpacing: "0.7px", marginBottom: 8, textTransform: "uppercase" }}>📦 Lost Item</div>
@@ -161,13 +161,6 @@ function MatchCard({ match, onStatusChange, claims, onClaim }) {
               {match.lostItem?.color    && <div style={{ fontSize: 12, color: "#64748b" }}>🎨 {match.lostItem.color}</div>}
               {match.lostItem?.location && <div style={{ fontSize: 12, color: "#64748b" }}>📍 {match.lostItem.location}</div>}
             </div>
-          </div>
-
-          {/* Connector */}
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3 }}>
-            <div style={{ width: 1, height: 10, background: `${color}40`, borderRadius: 1 }} />
-            <div style={{ width: 32, height: 32, borderRadius: "50%", background: `${color}14`, border: `1.5px solid ${color}35`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}>🤖</div>
-            <div style={{ width: 1, height: 10, background: `${color}40`, borderRadius: 1 }} />
           </div>
 
           {/* Found Item */}
@@ -363,19 +356,19 @@ function MatchesPage() {
           {/* Header */}
           <div className="page-header">
             <div className="page-header-text">
-              <h1>🤖 AI Smart Matches</h1>
-              <p>Multi-factor semantic matching with full AI explainability.</p>
+              <h1>🤖 Potential Matches</h1>
+              <p>Weighted similarity matches — not proof of ownership. Confirm carefully and submit a claim for admin verification.</p>
             </div>
-            <button onClick={triggerMatching} disabled={running}
-              style={{ padding: "11px 22px", background: running ? "rgba(99,102,241,0.3)" : "linear-gradient(135deg,#6366f1,#8b5cf6)", color: "white", border: "none", borderRadius: 12, fontSize: 14, fontWeight: 700, cursor: running ? "not-allowed" : "pointer", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 4px 18px rgba(99,102,241,0.35)", transition: "all 0.25s" }}
-              onMouseEnter={e => !running && (e.currentTarget.style.transform = "translateY(-2px)")}
-              onMouseLeave={e => (e.currentTarget.style.transform = "translateY(0)")}>
-              {running ? <><div className="spinner" />Running AI...</> : <>🤖 Run AI Matching</>}
-            </button>
+            {localStorage.getItem("role") === "ADMIN" && (
+              <button onClick={triggerMatching} disabled={running}
+                style={{ padding: "11px 22px", background: running ? "rgba(99,102,241,0.3)" : "linear-gradient(135deg,#6366f1,#8b5cf6)", color: "white", border: "none", borderRadius: 12, fontSize: 14, fontWeight: 700, cursor: running ? "not-allowed" : "pointer", display: "flex", alignItems: "center", gap: 8, boxShadow: "0 4px 18px rgba(99,102,241,0.35)", transition: "all 0.25s" }}>
+                {running ? <><div className="spinner" />Scanning...</> : <>🤖 Run Matching</>}
+              </button>
+            )}
           </div>
 
           {/* Stats */}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 14, marginBottom: 24 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))", gap: 14, marginBottom: 24 }}>
             {[
               { label: "Total Matches",   value: stats.total,     color: "#6366f1", icon: "🔗" },
               { label: "High Confidence", value: stats.high,      color: "#10b981", icon: "⬆️" },
@@ -415,9 +408,12 @@ function MatchesPage() {
               <p style={{ color: "#64748b", fontSize: 14, marginBottom: 28, maxWidth: 400, margin: "0 auto 28px" }}>
                 {filter !== "ALL" ? `No ${filter.toLowerCase()} matches found.` : "Report lost and found items, then run AI matching to discover connections."}
               </p>
-              <div style={{ display: "flex", gap: 12, justifyContent: "center" }}>
-                <button onClick={triggerMatching} className="btn-primary">🤖 Run AI Matching</button>
+              <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
+                {localStorage.getItem("role") === "ADMIN" && (
+                  <button onClick={triggerMatching} className="btn-primary">🤖 Run Matching</button>
+                )}
                 <button onClick={() => navigate("/lost-items")} className="btn-secondary">📦 Report Lost Item</button>
+                <button onClick={() => navigate("/search")} className="btn-secondary">🔎 Search Items</button>
               </div>
             </div>
           ) : (

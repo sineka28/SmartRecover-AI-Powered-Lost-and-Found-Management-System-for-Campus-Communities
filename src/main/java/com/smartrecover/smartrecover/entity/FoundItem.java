@@ -41,6 +41,9 @@ public class FoundItem {
     @Column(name = "created_at")
     private LocalDateTime createdAt = LocalDateTime.now();
 
+    @Version
+    private Long version = 0L;
+
     public FoundItem() {}
 
     public Long getId() { return id; }

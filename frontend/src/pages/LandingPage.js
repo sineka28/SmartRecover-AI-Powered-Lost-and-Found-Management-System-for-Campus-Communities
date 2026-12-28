@@ -99,7 +99,7 @@ function LandingPage() {
         <div style={{ position: "absolute", inset: 0, backgroundImage: "radial-gradient(rgba(99,102,241,0.07) 1px, transparent 1px)", backgroundSize: "44px 44px" }} />
         <div style={{ position: "absolute", inset: 0, background: "radial-gradient(ellipse 70% 60% at 50% 40%, rgba(99,102,241,0.08) 0%, transparent 100%)" }} />
 
-        <div style={{ maxWidth: 1100, margin: "0 auto", width: "100%", display: "grid", gridTemplateColumns: "1fr 440px", gap: 64, alignItems: "center", zIndex: 1 }}>
+        <div style={{ maxWidth: 1100, margin: "0 auto", width: "100%", display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(300px,1fr))", gap: 48, alignItems: "center", zIndex: 1 }}>
           {/* Left */}
           <div style={{ animation: "fadeIn 0.8s ease both" }}>
             <div style={{ display: "inline-flex", alignItems: "center", gap: 8, padding: "6px 14px", background: "rgba(99,102,241,0.1)", border: "1px solid rgba(99,102,241,0.28)", borderRadius: 999, fontSize: 12, fontWeight: 600, color: "#a5b4fc", marginBottom: 28 }}>
@@ -169,7 +169,7 @@ function LandingPage() {
 
       {/* ── Stats Banner ────────────────────────────────── */}
       <section style={{ padding: "52px clamp(20px,5vw,80px)", borderTop: "1px solid rgba(255,255,255,0.05)", borderBottom: "1px solid rgba(255,255,255,0.05)", background: "rgba(255,255,255,0.018)" }}>
-        <div style={{ maxWidth: 900, margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 20 }}>
+        <div style={{ maxWidth: 900, margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))", gap: 20 }}>
           {STATS.map((s, i) => (
             <div key={i} style={{ textAlign: "center", animation: `fadeIn 0.5s ${i * 0.1}s ease both`, padding: "8px 0" }}>
               <div style={{ fontSize: "clamp(30px,4vw,46px)", fontWeight: 900, fontFamily: "'Space Grotesk',sans-serif", background: "linear-gradient(135deg,#818cf8,#a78bfa)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text", lineHeight: 1 }}>{s.value}</div>
@@ -253,7 +253,7 @@ function LandingPage() {
             <p style={{ color: "#64748b", fontSize: 17 }}>Every step of the AI decision process, in real time.</p>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 16 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(240px,1fr))", gap: 16 }}>
             {STEPS.map((step, i) => (
               <div key={i} style={{ padding: "22px 20px", background: "rgba(255,255,255,0.04)", border: "1px solid rgba(255,255,255,0.07)", borderRadius: 16, animation: `fadeIn 0.5s ${i * 0.09}s ease both`, position: "relative", overflow: "hidden" }}>
                 <div style={{ position: "absolute", top: 12, right: 14, fontSize: 11, fontWeight: 800, color: "#475569", letterSpacing: "1px" }}>{String(i + 1).padStart(2, "0")}</div>

@@ -19,7 +19,7 @@ public class Claim {
     @JoinColumn(name = "found_item_id", nullable = false)
     private FoundItem foundItem;
 
-    @Column(name = "verification_details", length = 3000)
+    @Column(name = "verification_details", nullable = false, length = 3000)
     private String verificationDetails;
 
     private String status = "PENDING"; // PENDING, APPROVED, REJECTED
@@ -32,6 +32,9 @@ public class Claim {
 
     @Column(name = "resolved_at")
     private LocalDateTime resolvedAt;
+
+    @Version
+    private Long version = 0L;
 
     public Claim() {}
 

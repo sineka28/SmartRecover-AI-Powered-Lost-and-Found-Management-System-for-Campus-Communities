@@ -19,3 +19,7 @@ export const updateCurrentUser = async (data) => {
 export const getAllUsers = async () => {
   return await api.get("/users");
 };
+
+export const deleteUser = async (id) => {
+  return await api.delete(`/users/${id}`);
+};

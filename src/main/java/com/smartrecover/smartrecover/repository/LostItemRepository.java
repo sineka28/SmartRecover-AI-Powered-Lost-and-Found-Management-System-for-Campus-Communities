@@ -14,4 +14,8 @@ public interface LostItemRepository extends JpaRepository<LostItem, Long> {
     List<LostItem> findByReportedByIdOrderByCreatedAtDesc(Long userId);
 
     long countByStatus(String status);
+
+    long countByReportedById(Long userId);
+
+    long countByImageUrlIsNotNull();
 }

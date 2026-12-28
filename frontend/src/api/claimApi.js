@@ -15,3 +15,7 @@ export const getAllClaims = async () => {
 export const updateClaimStatus = async (id, status, adminRemarks) => {
   return await api.put(`/claims/${id}/status`, { status, adminRemarks });
 };
+
+export const markClaimReturned = async (id, adminRemarks) => {
+  return await api.put(`/claims/${id}/return`, { adminRemarks });
+};

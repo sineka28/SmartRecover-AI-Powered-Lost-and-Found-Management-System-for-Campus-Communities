@@ -3,6 +3,7 @@ package com.smartrecover.smartrecover.security;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -13,14 +14,35 @@ import java.util.Date;
 @Component
 public class JwtUtil {
 
-    @Value("${jwt.secret}")
+    public static final int MIN_SECRET_BYTES = 32; // 256 bits
+
+    @Value("${jwt.secret:}")
     private String secret;
 
-    @Value("${jwt.expiration}")
+    @Value("${jwt.expiration:86400000}")
     private long expirationTime;
 
+    @PostConstruct
+    public void validateConfiguration() {
+        String normalized = secret == null ? "" : secret.trim();
+        byte[] keyBytes = normalized.getBytes(StandardCharsets.UTF_8);
+        if (normalized.isEmpty() || keyBytes.length < MIN_SECRET_BYTES) {
+            throw new IllegalStateException(
+                    "JWT_SECRET environment variable must be configured with at least "
+                            + MIN_SECRET_BYTES + " bytes (256 bits)."
+            );
+        }
+        if (expirationTime <= 0) {
+            throw new IllegalStateException("JWT_EXPIRATION must be a positive number of milliseconds.");
+        }
+    }
+
     private SecretKey getSigningKey() {
-        byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
+        String normalized = secret == null ? "" : secret.trim();
+        byte[] keyBytes = normalized.getBytes(StandardCharsets.UTF_8);
+        if (keyBytes.length < MIN_SECRET_BYTES) {
+            throw new IllegalStateException("JWT_SECRET is missing or shorter than 256 bits.");
+        }
         return Keys.hmacShaKeyFor(keyBytes);
     }
 
@@ -38,16 +60,17 @@ public class JwtUtil {
     }
 
     public boolean validateToken(String token, String username) {
+        if (token == null || token.isBlank() || username == null || username.isBlank()) {
+            return false;
+        }
         try {
-            String extracted = extractUsername(token);
-            return extracted.equals(username) && !isTokenExpired(token);
+            Claims claims = parseClaims(token);
+            String extracted = claims.getSubject();
+            Date expiration = claims.getExpiration();
+            return username.equals(extracted) && expiration != null && expiration.after(new Date());
         } catch (Exception e) {
             return false;
         }
-    }
-
-    private boolean isTokenExpired(String token) {
-        return parseClaims(token).getExpiration().before(new Date());
     }
 
     private Claims parseClaims(String token) {

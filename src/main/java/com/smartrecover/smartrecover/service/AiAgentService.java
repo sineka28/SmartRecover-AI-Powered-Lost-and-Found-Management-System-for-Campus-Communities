@@ -1,268 +1,248 @@
 package com.smartrecover.smartrecover.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.*;
 
 /**
- * AiAgentService — powers the 8-agent AI system endpoints.
- * Falls back to smart rule-based logic when Gemini API key is absent.
+ * AiAgentService — powers helper endpoints with Gemini API when configured,
+ * falling back transparently to deterministic rule-based helpers when unavailable.
  */
 @Service
 public class AiAgentService {
 
+    private static final Logger log = LoggerFactory.getLogger(AiAgentService.class);
+
     @Value("${gemini.api.key:}")
     private String apiKey;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    @Value("${gemini.model:gemini-2.5-flash}")
+    private String model;
 
-    // ── Agent 1: Report Agent / Chat ───────────────────────────────────────────
+    private final RestTemplate restTemplate;
+
+    public AiAgentService() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5000);
+        factory.setReadTimeout(10000);
+        this.restTemplate = new RestTemplate(factory);
+    }
+
+    public boolean isGeminiConfigured() {
+        return apiKey != null && !apiKey.isBlank();
+    }
+
+    // ── Report Assistant ───────────────────────────────────────────────────────
 
     public String chat(String userMessage, String context) {
-        if (apiKey != null && !apiKey.isBlank()) {
-            try { return callGeminiChat(userMessage, context); } catch (Exception ignored) {}
+        String safeMessage = userMessage == null ? "" : userMessage.trim();
+        if (safeMessage.isEmpty()) {
+            return "Tell me what item you lost or found, including its color and where you last saw it.";
         }
-        return ruleBasedChat(userMessage, context);
+        if (isGeminiConfigured()) {
+            String prompt = String.format(
+                    "You are a helpful campus lost & found assistant. Context: %s\n\nUser: %s\n\n" +
+                    "Ask one concise follow-up question to gather useful identifying details. Under 70 words.",
+                    safe(context), safeMessage
+            );
+            String reply = invokeGemini(prompt);
+            if (reply != null) return reply;
+        }
+        return ruleBasedChat(safeMessage);
     }
 
-    private String callGeminiChat(String message, String context) {
-        String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=" + apiKey;
-        String prompt = String.format(
-            "You are a helpful campus lost & found assistant. Context: %s\n\nUser: %s\n\n" +
-            "Respond naturally and ask one follow-up question to gather more details about the lost item. " +
-            "Keep your response under 80 words and friendly.",
-            context, message
-        );
-        Map<String, Object> body = new HashMap<>();
-        body.put("contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))));
-        try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> response = restTemplate.postForObject(url, body, Map.class);
-            if (response != null) {
-                @SuppressWarnings("unchecked")
-                List<Map<String, Object>> candidates = (List<Map<String, Object>>) response.get("candidates");
-                if (candidates != null && !candidates.isEmpty()) {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> content = (Map<String, Object>) candidates.get(0).get("content");
-                    @SuppressWarnings("unchecked")
-                    List<Map<String, Object>> parts = (List<Map<String, Object>>) content.get("parts");
-                    if (parts != null && !parts.isEmpty()) return (String) parts.get(0).get("text");
-                }
-            }
-        } catch (Exception ignored) {}
-        return ruleBasedChat(message, context);
-    }
-
-    private String ruleBasedChat(String message, String context) {
+    private String ruleBasedChat(String message) {
         String lower = message.toLowerCase();
         if (lower.contains("laptop") || lower.contains("computer")) {
-            return "I see you lost a laptop! Can you tell me the brand (e.g. Dell, HP, Apple) and the color? Also, any stickers or scratches that would help identify it?";
+            return "I noted a laptop. Which brand/color is it, and are there any stickers, dents, or scratches that would help identify it?";
         } else if (lower.contains("bag") || lower.contains("backpack")) {
-            return "Got it — a bag! What brand is it and what color? Were there any items inside that you can describe? Any distinctive marks or damage?";
+            return "Got it — a bag. What brand and color is it, and were there any distinctive items or marks on it?";
         } else if (lower.contains("phone") || lower.contains("mobile")) {
-            return "A phone — noted! What's the model and color? Do you have a case on it? Any screen damage or unique features?";
+            return "A phone — noted. What model, color, and case does it have? Mention any screen cracks or marks without sharing your PIN.";
         } else if (lower.contains("key") || lower.contains("keys")) {
-            return "Keys can be tricky! How many keys are on the ring? Any key fobs, tags, or distinctive keychains attached?";
+            return "Keys noted. How many keys are on the ring, and are there any tags or keychains attached?";
         } else if (lower.contains("wallet") || lower.contains("purse")) {
-            return "A wallet — understood! What color and material is it? Was there cash or any cards inside that you remember?";
+            return "A wallet — noted. What color and material is it? Mention non-sensitive identifying details.";
         } else if (lower.contains("umbrella")) {
-            return "An umbrella! What color is it? Any brand markings or unique handle design?";
-        } else {
-            return "Thanks for the information! Could you describe any unique marks, colors, or features that would help identify your item? The more specific you are, the better our AI can match it!";
+            return "An umbrella — noted. What color is it and does it have any brand markings or unique handle design?";
         }
+        return "Thanks! Could you share unique marks, color, brand, or where you last saw the item to improve matching?";
     }
 
-    // ── Agent 3: Description Agent ─────────────────────────────────────────────
+    // ── Description Enhancement ────────────────────────────────────────────────
 
-    public String enhanceDescription(String simpleDescription, String category, String color) {
-        if (apiKey != null && !apiKey.isBlank()) {
-            try { return callGeminiEnhance(simpleDescription, category, color); } catch (Exception ignored) {}
+    public Map<String, Object> enhanceDescriptionWithSource(String simpleDescription, String category, String color) {
+        String cleanDesc = simpleDescription == null ? "" : simpleDescription.trim();
+        if (cleanDesc.isEmpty()) {
+            throw new IllegalArgumentException("Please enter a description to enhance");
         }
-        return ruleBasedEnhance(simpleDescription, category, color);
-    }
-
-    private String callGeminiEnhance(String desc, String category, String color) {
-        String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=" + apiKey;
-        String prompt = String.format(
-            "You are a Description Agent for a campus lost & found system. " +
-            "Transform this simple item description into a detailed, search-optimized description " +
-            "that includes likely brand, size, material, condition, and any distinctive features.\n\n" +
-            "Item Category: %s\nColor: %s\nSimple Description: %s\n\n" +
-            "Generate a detailed description in 2-3 sentences. Be specific and practical. " +
-            "Do not invent serial numbers or ownership details.",
-            safe(category), safe(color), safe(desc)
-        );
-        Map<String, Object> body = new HashMap<>();
-        body.put("contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))));
-        try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> response = restTemplate.postForObject(url, body, Map.class);
-            if (response != null) {
-                @SuppressWarnings("unchecked")
-                List<Map<String, Object>> candidates = (List<Map<String, Object>>) response.get("candidates");
-                if (candidates != null && !candidates.isEmpty()) {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> content = (Map<String, Object>) candidates.get(0).get("content");
-                    @SuppressWarnings("unchecked")
-                    List<Map<String, Object>> parts = (List<Map<String, Object>>) content.get("parts");
-                    if (parts != null && !parts.isEmpty()) return ((String) parts.get(0).get("text")).trim();
-                }
+        if (isGeminiConfigured()) {
+            String prompt = String.format(
+                    "Rewrite this campus lost/found item description into 2 clear, factual, search-friendly sentences. " +
+                    "Do NOT invent serial numbers, brands, damage, or ownership details not provided.\n\n" +
+                    "Category: %s\nColor: %s\nInput: %s",
+                    safe(category), safe(color), cleanDesc
+            );
+            String reply = invokeGemini(prompt);
+            if (reply != null) {
+                return Map.of("enhancedDescription", reply, "source", "GEMINI_API", "agent", "Description Agent", "original", cleanDesc);
             }
-        } catch (Exception ignored) {}
-        return ruleBasedEnhance(desc, category, color);
+        }
+        return Map.of(
+                "enhancedDescription", ruleBasedEnhance(cleanDesc, category, color),
+                "source", "RULE_BASED",
+                "agent", "Description Agent",
+                "original", cleanDesc
+        );
     }
 
     private String ruleBasedEnhance(String desc, String category, String color) {
-        if (desc == null || desc.isBlank()) return desc;
-        String d = desc.trim();
-        String c = color != null ? color : "unspecified color";
-        String cat = category != null ? category : "item";
-
-        // Enrich based on category
-        String suffix = "";
-        if (cat.toLowerCase().contains("bag") || cat.toLowerCase().contains("backpack")) {
-            suffix = " Item has standard bag compartments and may contain personal belongings. Check for brand logos on front pockets and straps.";
-        } else if (cat.toLowerCase().contains("electronic") || cat.toLowerCase().contains("laptop")) {
-            suffix = " Device may have stickers, screen protectors, or scratches as identifying marks. Check manufacturer label on underside.";
-        } else if (cat.toLowerCase().contains("keys")) {
-            suffix = " Key ring may include key fobs, tags, or multiple keys. Check for any attached accessories.";
-        } else if (cat.toLowerCase().contains("documents") || cat.toLowerCase().contains("cards")) {
-            suffix = " May contain student ID, bank cards, or other personal identification documents.";
-        }
-
-        return String.format("%s %s%s. Color: %s. If found, please check for any personal identification or markings.",
-            cat, d, suffix, c);
+        String cat = (category != null && !category.isBlank()) ? category.trim() : "Item";
+        String col = (color != null && !color.isBlank()) ? color.trim() : "unspecified color";
+        return String.format("%s (%s): %s. Please verify unique identifying marks before handover.", cat, col, desc);
     }
 
-    // ── Agent 6: Verification Agent ────────────────────────────────────────────
+    // ── Verification Question Generator ────────────────────────────────────────
 
     public List<String> generateVerificationQuestions(String itemDescription, String itemName) {
-        if (apiKey != null && !apiKey.isBlank()) {
-            try { return callGeminiVerification(itemDescription, itemName); } catch (Exception ignored) {}
+        if (isGeminiConfigured()) {
+            String prompt = String.format(
+                    "Generate 4 concise ownership verification questions that only the true owner would know. " +
+                    "Do NOT ask about publicly visible color/brand. Return exactly 4 numbered lines.\n\nItem: %s\nDescription: %s",
+                    safe(itemName), safe(itemDescription)
+            );
+            String reply = invokeGemini(prompt);
+            if (reply != null) {
+                List<String> questions = new ArrayList<>();
+                for (String line : reply.split("\n")) {
+                    String trimmed = line.replaceFirst("^\\d+[.)]\\s*", "").trim();
+                    if (!trimmed.isEmpty()) questions.add(trimmed);
+                }
+                if (!questions.isEmpty()) return questions.subList(0, Math.min(4, questions.size()));
+            }
         }
         return ruleBasedVerification(itemDescription, itemName);
     }
 
-    private List<String> callGeminiVerification(String desc, String name) {
-        String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=" + apiKey;
-        String prompt = String.format(
-            "You are a Verification Agent for a campus lost & found system. " +
-            "Generate 4 ownership verification questions for this item that only the true owner would know.\n\n" +
-            "Item: %s\nDescription: %s\n\n" +
-            "Rules: Do NOT ask about item color or brand (publicly visible). " +
-            "Ask about: contents, stickers, damage, purchase date range, registration/serial numbers, unique marks.\n" +
-            "Format: Return exactly 4 questions, one per line, numbered 1-4.",
-            safe(name), safe(desc)
-        );
-        Map<String, Object> body = new HashMap<>();
-        body.put("contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))));
-        try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> response = restTemplate.postForObject(url, body, Map.class);
-            if (response != null) {
-                @SuppressWarnings("unchecked")
-                List<Map<String, Object>> candidates = (List<Map<String, Object>>) response.get("candidates");
-                if (candidates != null && !candidates.isEmpty()) {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> content = (Map<String, Object>) candidates.get(0).get("content");
-                    @SuppressWarnings("unchecked")
-                    List<Map<String, Object>> parts = (List<Map<String, Object>>) content.get("parts");
-                    if (parts != null && !parts.isEmpty()) {
-                        String text = (String) parts.get(0).get("text");
-                        List<String> questions = new ArrayList<>();
-                        for (String line : text.split("\n")) {
-                            String trimmed = line.replaceFirst("^\\d+\\.\\s*", "").trim();
-                            if (!trimmed.isEmpty()) questions.add(trimmed);
-                        }
-                        if (!questions.isEmpty()) return questions.subList(0, Math.min(4, questions.size()));
-                    }
-                }
-            }
-        } catch (Exception ignored) {}
-        return ruleBasedVerification(desc, name);
-    }
-
     private List<String> ruleBasedVerification(String desc, String name) {
-        List<String> questions = new ArrayList<>();
-        String lower = (name + " " + safe(desc)).toLowerCase();
-
+        String lower = (safe(name) + " " + safe(desc)).toLowerCase();
         if (lower.contains("laptop") || lower.contains("computer")) {
-            questions.add("What stickers, if any, are attached to the lid or body of the laptop?");
-            questions.add("What is the approximate year you purchased this device?");
-            questions.add("Describe any screen damage, scratches, or dents on the device.");
-            questions.add("What was the last application or website open before you lost it?");
+            return List.of(
+                    "What stickers or scratches, if any, are on the lid or body?",
+                    "What is the approximate purchase month/year of this device?",
+                    "Can you describe a unique mark or accessory included with it?",
+                    "What desktop wallpaper or carrying sleeve was used?"
+            );
         } else if (lower.contains("bag") || lower.contains("backpack")) {
-            questions.add("What items were inside the bag when you lost it?");
-            questions.add("Describe any damage, patches, or pins on the bag.");
-            questions.add("What color or pattern is the lining inside the bag?");
-            questions.add("Are there any name tags, keychain accessories, or personal items attached?");
+            return List.of(
+                    "What items were inside the bag when it was lost?",
+                    "Describe any patches, pins, damage, or tags attached.",
+                    "What color or pattern is the interior lining?",
+                    "Which compartment held your main items?"
+            );
         } else if (lower.contains("phone") || lower.contains("mobile")) {
-            questions.add("What is the wallpaper or lock screen image on the phone?");
-            questions.add("Describe any case design, cracks, or scratches on the screen.");
-            questions.add("What apps were recently used before the phone was lost?");
-            questions.add("What is the approximate purchase month and year of this device?");
-        } else if (lower.contains("keys")) {
-            questions.add("How many keys are on the key ring?");
-            questions.add("Describe any key fobs, tags, or keychains attached.");
-            questions.add("What doors or locks do the keys belong to?");
-            questions.add("Is there anything engraved on any of the keys or key ring?");
-        } else {
-            questions.add("Describe any unique marks, scratches, or damage on the item.");
-            questions.add("When and where did you purchase this item approximately?");
-            questions.add("Are there any engravings, labels, or personal markings on the item?");
-            questions.add("What was contained in or with the item when it was lost?");
+            return List.of(
+                    "What is the lock-screen wallpaper image?",
+                    "Describe any cracks, scratches, or distinctive case marks.",
+                    "What is the approximate purchase month/year?",
+                    "Are there any charms, stickers, or card slots on the case?"
+            );
+        } else if (lower.contains("key")) {
+            return List.of(
+                    "How many keys are on the key ring?",
+                    "Describe any attached tags, fobs, or keychains.",
+                    "What general type of locks do these keys fit?",
+                    "Are there any engravings or colored caps on the keys?"
+            );
         }
-        return questions;
-    }
-
-    // ── Agent 5: Explain Match ─────────────────────────────────────────────────
-
-    public String explainMatch(String lostDesc, String foundDesc, double matchScore) {
-        if (apiKey != null && !apiKey.isBlank()) {
-            try { return callGeminiExplain(lostDesc, foundDesc, matchScore); } catch (Exception ignored) {}
-        }
-        return ruleBasedExplain(matchScore);
-    }
-
-    private String callGeminiExplain(String lostDesc, String foundDesc, double score) {
-        String url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=" + apiKey;
-        String prompt = String.format(
-            "You are an Explainable AI for a lost & found system. Given these two item descriptions and a match score, " +
-            "explain WHY they match (or don't) in plain English.\n\n" +
-            "Lost item: %s\nFound item: %s\nMatch score: %.0f%%\n\n" +
-            "Provide a clear 2-3 sentence explanation covering: what features matched, what differs, " +
-            "and a recommendation. Keep it under 100 words.",
-            safe(lostDesc), safe(foundDesc), score
+        return List.of(
+                "Describe any unique marks, scratches, or wear on the item.",
+                "Approximately when and where did you acquire this item?",
+                "Are there any labels, initials, or engravings on it?",
+                "What accompanied or was contained inside the item?"
         );
-        Map<String, Object> body = new HashMap<>();
-        body.put("contents", List.of(Map.of("parts", List.of(Map.of("text", prompt)))));
-        try {
-            @SuppressWarnings("unchecked")
-            Map<String, Object> response = restTemplate.postForObject(url, body, Map.class);
-            if (response != null) {
-                @SuppressWarnings("unchecked")
-                List<Map<String, Object>> candidates = (List<Map<String, Object>>) response.get("candidates");
-                if (candidates != null && !candidates.isEmpty()) {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> content = (Map<String, Object>) candidates.get(0).get("content");
-                    @SuppressWarnings("unchecked")
-                    List<Map<String, Object>> parts = (List<Map<String, Object>>) content.get("parts");
-                    if (parts != null && !parts.isEmpty()) return ((String) parts.get(0).get("text")).trim();
-                }
+    }
+
+    // ── Match Explanation ──────────────────────────────────────────────────────
+
+    public Map<String, Object> explainMatchWithSource(String lostDesc, String foundDesc, double score) {
+        if (isGeminiConfigured()) {
+            String prompt = String.format(
+                    "Compare these two campus lost/found descriptions concisely in 2-3 sentences. " +
+                    "Never claim ownership is confirmed.\n\nLost: %s\nFound: %s\nHeuristic Score: %.0f%%",
+                    safe(lostDesc), safe(foundDesc), score
+            );
+            String reply = invokeGemini(prompt);
+            if (reply != null) {
+                return Map.of("explanation", reply, "source", "GEMINI_API", "agent", "Explainable AI", "matchScore", score);
             }
-        } catch (Exception ignored) {}
-        return ruleBasedExplain(score);
+        }
+        return Map.of(
+                "explanation", ruleBasedExplain(score),
+                "source", "RULE_BASED",
+                "agent", "Explainable AI",
+                "matchScore", score
+        );
     }
 
     private String ruleBasedExplain(double score) {
-        if (score >= 80) return String.format("These items are highly likely to be the same — matching score %.0f%%. The item name, category, color, and location all closely align. Recommendation: Proceed with verification and return the item to the owner.", score);
-        if (score >= 60) return String.format("These items show a moderate match at %.0f%%. Several key attributes overlap, but some details differ. Recommendation: Contact both parties to verify ownership before confirming.", score);
-        return String.format("These items have a low match score of %.0f%%. While there are some similarities, significant differences in description suggest they may be different items. Recommendation: Treat with caution and request detailed verification.", score);
+        if (score >= 80) {
+            return String.format("High attribute similarity (%.0f%% heuristic score). This does not prove ownership — confirm carefully and complete verification before handover.", score);
+        }
+        if (score >= 60) {
+            return String.format("Moderate attribute similarity (%.0f%% heuristic score). Several details overlap, while others differ. Verify ownership details carefully.", score);
+        }
+        return String.format("Low attribute similarity (%.0f%% heuristic score). Treat cautiously and verify distinguishing features before claiming.", score);
     }
 
-    // ── Utility ────────────────────────────────────────────────────────────────
+    // ── Secure Gemini Call (key in header, bounded timeouts, safe logging) ─────
 
-    private String safe(String v) { return v != null ? v : "N/A"; }
+    private String invokeGemini(String prompt) {
+        String url = String.format(
+                "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent",
+                model
+        );
+        try {
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            headers.set("x-goog-api-key", apiKey.trim());
+            Map<String, Object> body = Map.of(
+                    "contents", List.of(Map.of("parts", List.of(Map.of("text", prompt))))
+            );
+            @SuppressWarnings("unchecked")
+            Map<String, Object> response = restTemplate.postForObject(url, new HttpEntity<>(body, headers), Map.class);
+            if (response != null) {
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> candidates = (List<Map<String, Object>>) response.get("candidates");
+                if (candidates != null && !candidates.isEmpty()) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> content = (Map<String, Object>) candidates.get(0).get("content");
+                    if (content != null) {
+                        @SuppressWarnings("unchecked")
+                        List<Map<String, Object>> parts = (List<Map<String, Object>>) content.get("parts");
+                        if (parts != null && !parts.isEmpty() && parts.get(0).get("text") != null) {
+                            return parts.get(0).get("text").toString().trim();
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // Never log API key or user prompt text
+            log.warn("Gemini API request failed ({}); falling back to rule-based logic",
+                    e.getClass().getSimpleName());
+        }
+        return null;
+    }
+
+    private String safe(String v) {
+        return v != null ? v : "N/A";
+    }
 }

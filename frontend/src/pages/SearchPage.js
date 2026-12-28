@@ -1,6 +1,7 @@
 import { useCallback, useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
+import AuthImage from "../components/AuthImage";
 import ClaimModal, {
   CLAIM_STATUS_CONFIG,
   getClaimForFoundItem,
@@ -45,6 +46,8 @@ function SearchPage() {
 
   useEffect(() => {
     fetchClaims();
+    doSearch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchClaims]);
 
   const handleOpenClaimModal = (item, previousClaim = null) => {
@@ -342,7 +345,7 @@ function ItemCard({ item, type, getStatusBadge, navigate, claims, onClaim }) {
   return (
     <div className="glass-card" style={{ padding: 0, overflow: "hidden" }}>
       {item.imageUrl && (
-        <img src={item.imageUrl} alt={item.itemName} style={{ width: "100%", height: 140, objectFit: "cover" }} />
+        <AuthImage src={item.imageUrl} alt={item.itemName} style={{ width: "100%", height: 140, objectFit: "cover" }} />
       )}
       <div style={{ padding: 18 }}>
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 8, gap: 8 }}>

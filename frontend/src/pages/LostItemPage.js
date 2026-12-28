@@ -79,7 +79,18 @@ function LostItemPage() {
 
   const handleImageChange = (e) => {
     const file = e.target.files[0];
-    if (file) { setImageFile(file); setImagePreview(URL.createObjectURL(file)); }
+    if (!file) return;
+    const allowed = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif"];
+    if (!allowed.includes(file.type)) {
+      showToast("Only JPG, PNG, WEBP, and GIF images are allowed", "error");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showToast("Image must be 5MB or smaller", "error");
+      return;
+    }
+    setImageFile(file);
+    setImagePreview(URL.createObjectURL(file));
   };
 
   const handleEnhanceDescription = async () => {
@@ -100,7 +111,7 @@ function LostItemPage() {
       let imageUrl = null;
       if (imageFile) { const u = await uploadFile(imageFile); imageUrl = u.data.url; }
       await addLostItem({ ...formData, imageUrl });
-      showToast("📦 Lost item reported! AI is now matching...", "success");
+      showToast("📦 Lost item reported! Potential matches have been checked.", "success");
       setTimeout(() => navigate("/matches"), 1500);
     } catch (err) {
       showToast(err.response?.data?.message || "Failed to submit report", "error");
@@ -245,8 +256,8 @@ function LostItemPage() {
                     </div>
                     {/* Image upload in grid */}
                     <div>
-                      <label style={labelStyle}>Item Photo (Optional)</label>
-                      <label style={{ display: "block", height: 48, border: "2px dashed rgba(99,102,241,0.3)", borderRadius: 12, textAlign: "center", cursor: "pointer", background: "rgba(99,102,241,0.04)", transition: "all 0.2s", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, fontSize: 13, color: "#818cf8", fontWeight: 600 }}
+                      <label style={labelStyle}>Item Photo (Optional, max 5MB)</label>
+                      <label style={{ height: 48, border: "2px dashed rgba(99,102,241,0.3)", borderRadius: 12, textAlign: "center", cursor: "pointer", background: "rgba(99,102,241,0.04)", transition: "all 0.2s", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, fontSize: 13, color: "#818cf8", fontWeight: 600 }}
                         onMouseEnter={e => { e.currentTarget.style.borderColor = "rgba(99,102,241,0.6)"; e.currentTarget.style.background = "rgba(99,102,241,0.08)"; }}
                         onMouseLeave={e => { e.currentTarget.style.borderColor = "rgba(99,102,241,0.3)"; e.currentTarget.style.background = "rgba(99,102,241,0.04)"; }}>
                         {imagePreview ? "📷 Photo selected ✓" : "📷 Upload photo"}
@@ -284,8 +295,8 @@ function LostItemPage() {
                   <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
                     <div style={{ width: 32, height: 32, borderRadius: 9, background: "rgba(34,211,238,0.14)", border: "1px solid rgba(34,211,238,0.3)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 15 }}>👁️</div>
                     <div>
-                      <div style={{ fontSize: 13, fontWeight: 700, color: "#f1f5f9" }}>Vision Agent</div>
-                      <div style={{ fontSize: 11, color: "#22d3ee" }}>Photo improves match accuracy</div>
+                      <div style={{ fontSize: 13, fontWeight: 700, color: "#f1f5f9" }}>Item Photo</div>
+                      <div style={{ fontSize: 11, color: "#64748b" }}>JPG/PNG/WEBP/GIF · Max 5MB (manual review)</div>
                     </div>
                   </div>
                   <label style={{ display: "block", border: "2px dashed rgba(99,102,241,0.28)", borderRadius: 12, overflow: "hidden", cursor: "pointer", transition: "all 0.2s" }}
