@@ -1,111 +1,333 @@
+# SmartRecover – AI-Powered Lost and Found Management System
+
+An intelligent, AI-powered lost and found management platform designed to simplify item recovery within campus communities.
+
+SmartRecover helps students and administrators report lost and found belongings, discover potential matches using AI, verify ownership through a hybrid verification process, and manage recovery requests through a centralized platform.
+
+<p align="center">
+
+**AI-Powered | Campus-Focused | Secure | Intelligent**
+
+</p>
+
 ---
-title: SmartRecover
-sdk: docker
-app_port: 7860
+
+## Live Demo
+
+- **Live Application:** https://smartrecover-app-sineka.onrender.com
+- **GitHub Repository:** https://github.com/sineka28/SmartRecover-AI-Powered-Lost-and-Found-Management-System-for-Campus-Communities
+
 ---
 
-# SmartRecover — Lost and Found Management System for Campus Communities
+## Project Overview
 
-SmartRecover helps university and campus communities report lost/found items, discover potential matches using weighted multi-factor similarity (with optional Gemini API text assistance), submit verified ownership claims, and manage handovers through an administrator dashboard.
+Losing personal belongings in a college or university campus can be stressful. Traditional lost-and-found processes often depend on manual reporting, notice boards, or contacting multiple departments.
 
-> **Important Security Notice:** If an older JWT signing secret was ever committed to Git history before this update, rotating the secret via `JWT_SECRET` invalidates previously issued tokens. Do not commit `.env` files, API keys, or database credentials.
+SmartRecover addresses this problem by providing a centralized web platform with AI-assisted image analysis, intelligent item matching, and secure claim verification.
 
-## Main Features
+The platform connects students and administrators to make the recovery process more organized, transparent, and efficient.
 
-- **JWT Authentication & Role-Based Access Control** (`STUDENT` and `ADMIN`), BCrypt password hashing, 256-bit+ `JWT_SECRET` enforcement.
-- **Privacy-Safe DTOs**: Public item and match responses never expose passwords, emails, phone numbers, or registration numbers.
-- **Lost & Found Reporting**: Guided reporting wizard or manual form, validated image uploads (JPG/PNG/WEBP/GIF up to 5 MB with magic-byte checks), and automatic incremental matching after submission.
-- **Smart Search**: Filter campus lost and found items by keyword, type, category, and location with authenticated image rendering.
-- **Potential Matching**: Weighted heuristic scoring across Item Name, Category, Color, Location, Description, and Date Range. Matches never prove ownership automatically.
-- **Verified Claim Request Workflow**:
-  - Reusable `ClaimModal` integrated into `SearchPage`, `MatchesPage`, and `ClaimsPage`.
-  - Newly submitted claims always start in `PENDING` status (AI never auto-approves claims).
-  - Server-side validation prevents duplicate `PENDING`/`APPROVED` claims, blocks self-claims on items reported by the same user, and allows resubmission after rejection when the item is still available.
-  - PostgreSQL row locking (`PESSIMISTIC_WRITE`), optimistic locking (`@Version`), and partial unique indexes protect against concurrent duplicate/conflicting approvals.
-  - Approving a claim marks the found item `CLAIMED`, auto-rejects competing `PENDING` claims, and updates linked confirmed/owner lost items to `RECOVERED`.
-  - Administrators can mark approved claims as physically handed over (`RETURNED`).
-- **Notifications & Admin Dashboard**: In-app notifications with read tracking and deep links, full user list with search/safe delete, full claim review queue with custom remarks, and live PostgreSQL analytics.
+## Key Features
+
+### 1. User Authentication and Management
+- Secure user registration and login.
+- JWT-based authentication.
+- Password encryption using BCrypt.
+- Role-based access for students and administrators.
+- User profile management.
+
+### 2. Lost and Found Reporting
+- Report lost and found belongings.
+- Upload item images.
+- Provide item descriptions, categories, and locations.
+- Browse and search reported items.
+
+### 3. AI Vision Agent
+- AI-assisted image analysis using Google Gemini.
+- Extracts relevant item information from uploaded images.
+- Helps populate item reporting forms.
+- Supports image validation and analysis.
+
+### 4. AI-Powered Item Matching
+- Identifies potential matches between lost and found reports.
+- Uses item information and similarity analysis.
+- Provides explainable matching results to assist users.
+
+### 5. Hybrid Claim Verification
+- Allows users to submit ownership claims.
+- Combines submitted proof information with verification workflows.
+- Supports administrator approval, rejection, and requests for additional information.
+
+### 6. AI Agent Management
+- AI-assisted processing for supported platform workflows.
+- Execution tracking and response information.
+- Persistent AI execution history.
+
+### 7. Search and Pagination
+- Search and filter reported items.
+- Server-side pagination for supported search operations.
+- Structured page-based results.
+
+### 8. Password Recovery
+- Forgot-password and password-reset workflows.
+- Secure reset-token handling.
+- Token expiry and validation.
+- Email delivery integration.
+
+### 9. Admin Dashboard
+- Centralized administration.
+- Manage users, reported items, and claims.
+- Review ownership verification requests.
+- Monitor platform activity.
+
+### 10. Notifications
+- Notifications for relevant platform activities.
+- Updates regarding claim status and recovery workflows.
+
+---
 
 ## Technology Stack
 
-- **Backend**: Spring Boot 3.5.4, Java 17, Spring Security, Spring Data JPA, HikariCP, PostgreSQL 16, `jjwt` 0.12.6
-- **Frontend**: React 19, React Router 7, Axios, Create React App (`react-scripts` 5.0.1)
-- **Optional AI**: Google Gemini API (`gemini-2.5-flash` via `x-goog-api-key` header) with transparent rule-based fallback
-- **Deployment**: Multi-stage Docker image serving the compiled React SPA from Spring Boot on port `7860`
-
-## Architecture
-
-- Production runs as a single Spring Boot container listening on `${PORT:7860}`.
-- During Docker build, Stage 1 builds `frontend/` with Node 20, Stage 2 copies the fresh bundle into `src/main/resources/static/` and packages the JAR with Java 17, and Stage 3 runs the JAR as non-root UID `1000`.
-- An idempotent PostgreSQL migration runner (`DatabaseMigrationRunner` + `src/main/resources/db/migration/V1__integrity_and_indexes.sql`) ensures required indexes and partial unique constraints on startup without destroying existing data.
-
-## Environment Variables
-
-### Required (Production)
-
-| Variable | Description |
+| Layer | Technologies |
 |---|---|
-| `DATABASE_URL` | External PostgreSQL URI: `postgresql://<user>:<password>@<host>:<port>/<database>?sslmode=require` |
-| `JWT_SECRET` | Random secret string of at least 32 characters (256 bits). Generate locally with `openssl rand -base64 48` or PowerShell `node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"` |
+| Frontend | React.js, JavaScript, CSS |
+| Backend | Java, Spring Boot |
+| Database | PostgreSQL |
+| ORM | Spring Data JPA, Hibernate |
+| Authentication | Spring Security, JWT |
+| Password Security | BCrypt |
+| AI Integration | Google Gemini API |
+| API Communication | REST APIs |
+| Build Tool | Maven |
+| Deployment | Render |
+| Version Control | Git, GitHub |
 
-### Optional
+---
 
-| Variable | Default | Description |
-|---|---|---|
-| `PORT` | `7860` | HTTP server port (keep `7860` on Hugging Face Docker Spaces) |
-| `UPLOAD_DIR` | `uploads` (`/app/uploads` in Docker) | Directory for uploaded item images; set to `/data/uploads` if persistent storage is mounted |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://localhost:5000,http://localhost:7860,http://localhost:8080` | Comma-separated explicit origins (add your HF Space URL, e.g. `https://<user>-<space>.hf.space`) |
-| `GEMINI_API_KEY` | *(empty)* | Optional Google Gemini API key; when unset, transparent rule-based helpers are used |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Optional Gemini model identifier |
-| `JWT_EXPIRATION` | `86400000` | JWT lifetime in milliseconds (24h default) |
+## System Architecture
 
-## Local Development
+```text
+             STUDENT / ADMIN
+                    |
+                    v
+             REACT FRONTEND
+                    |
+                    v
+             REST API LAYER
+                    |
+                    v
+           SPRING BOOT BACKEND
+                    |
+       +------------+------------+
+       |            |            |
+       v            v            v
+  AUTHENTICATION  AI AGENTS   ITEM & CLAIM
+                              MANAGEMENT
+       |            |            |
+       +------------+------------+
+                    |
+                    v
+               POSTGRESQL
+```
 
-1. Start PostgreSQL 16 and create database `smartrecover`.
-2. Generate a local `JWT_SECRET`:
-   ```bash
-   node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"
-   ```
-3. Run the backend (with local profile or explicit `DATABASE_URL`):
-   ```bash
-   export SPRING_PROFILES_ACTIVE=dev
-   export JWT_SECRET="<your-generated-secret>"
-   export PORT=8080
-   ./mvnw spring-boot:run
-   ```
-4. Run the frontend dev server (in a separate terminal):
-   ```bash
-   cd frontend
-   npm install
-   npm start
-   ```
+Google Gemini API is integrated for supported AI-powered operations.
 
-## Database Setup (External PostgreSQL for Hugging Face Spaces)
+---
 
-Hugging Face Spaces does not include a built-in PostgreSQL database. Provision a managed external PostgreSQL 16 database (e.g., Neon, Supabase, Render, or RDS) and configure `DATABASE_URL` as a **Space Secret**. SSL (`sslmode=require`) is appended automatically for non-localhost hosts if omitted.
+## Application Modules
 
-## File Persistence Warning
+| Module | Description |
+|---|---|
+| Authentication | Registration, login, and secure access |
+| Dashboard | Overview of platform activities |
+| Lost Items | Report and manage lost belongings |
+| Found Items | Report and manage found belongings |
+| AI Matches | View potential lost-and-found matches |
+| My Claims | Track ownership verification requests |
+| Notifications | Receive activity updates |
+| AI Agents | Access supported AI-powered workflows |
+| Search | Search and filter reported items |
+| Profile | Manage user information |
+| Admin Dashboard | Administrative management |
 
-By default, uploaded images are stored inside the container at `/app/uploads`. **Container-local uploads are ephemeral and will be lost on Space restart or rebuild** unless persistent storage is enabled and `UPLOAD_DIR` is pointed at the mounted volume (e.g. `/data/uploads`) with UID `1000` write permissions.
+---
 
-## Hugging Face Spaces Deployment
+## Local Installation and Setup
 
-1. Create a new **Docker** Space on Hugging Face.
-2. Add **Secrets**: `DATABASE_URL`, `JWT_SECRET`, and optionally `GEMINI_API_KEY`.
-3. Add **Variables**: `PORT=7860`, `CORS_ALLOWED_ORIGINS=https://<your-hf-username>-<space-name>.hf.space`, and `UPLOAD_DIR=/app/uploads` (or `/data/uploads` if persistent storage is attached).
-4. Push this repository (`main` branch) to your Space's Git remote (or connect GitHub).
-5. Verify `/api/health` returns `{"status":"UP","app":"SmartRecover API"}`.
+### Prerequisites
 
-## Known Limitations
+Make sure the following tools are installed:
 
-- **Vision Agent**: Automated AI image analysis is **not implemented** yet. Uploaded images are stored securely for manual human review and are never presented as AI-analyzed.
-- **Rule-Based Fallbacks**: When `GEMINI_API_KEY` is unset (or rate-limited/unavailable), Report Chat, Description Helper, Verification Questions, and Match Explanation fall back to deterministic rule-based output and label their source transparently.
-- **Ephemeral Uploads**: Local disk uploads require persistent storage or external object storage for long-term durability.
-- **Admin Promotion**: Self-registration always assigns `STUDENT`. Promote an administrator directly in PostgreSQL (`UPDATE users SET role = 'ADMIN' WHERE email = '...';`).
+- Java 17 or later
+- Node.js and npm
+- PostgreSQL
+- Git
 
-## Screenshots
+### 1. Clone the Repository
 
-- *Landing Page & Auth* — `[placeholder: add screenshot]`
-- *Smart Search & Claim Modal* — `[placeholder: add screenshot]`
-- *Matches & Claim Status Tracking* — `[placeholder: add screenshot]`
-- *Admin Claim Review Dashboard* — `[placeholder: add screenshot]`
+```bash
+git clone https://github.com/sineka28/SmartRecover-AI-Powered-Lost-and-Found-Management-System-for-Campus-Communities.git
+```
+
+### 2. Navigate to the Project
+
+```bash
+cd SmartRecover-AI-Powered-Lost-and-Found-Management-System-for-Campus-Communities
+```
+
+### 3. Configure PostgreSQL
+
+Create a PostgreSQL database named:
+
+```sql
+CREATE DATABASE smartrecover;
+```
+
+Configure the required environment variables in your backend terminal:
+
+```powershell
+$env:DATABASE_URL="jdbc:postgresql://localhost:5432/smartrecover"
+$env:JWT_SECRET="YOUR_SECURE_JWT_SECRET"
+$env:PORT="8080"
+```
+
+For AI-powered image analysis, configure:
+
+```powershell
+$env:GEMINI_API_KEY="YOUR_GEMINI_API_KEY"
+```
+
+For password-reset email delivery, configure the required email provider credentials:
+
+```powershell
+$env:RESEND_API_KEY="YOUR_RESEND_API_KEY"
+$env:MAIL_FROM="YOUR_VERIFIED_SENDER_EMAIL"
+```
+
+**Security:** Never commit API keys, database passwords, JWT secrets, or other credentials to GitHub.
+
+### 4. Start the Backend
+
+```powershell
+.\mvnw.cmd spring-boot:run
+```
+
+Backend:
+
+```text
+http://localhost:8080
+```
+
+### 5. Start the Frontend
+
+Open another terminal and navigate to the frontend directory:
+
+```bash
+cd frontend
+npm install
+npm start
+```
+
+Frontend:
+
+```text
+http://localhost:3000
+```
+
+---
+
+## Security and Privacy
+
+SmartRecover incorporates security measures including:
+
+- JWT-based authentication.
+- BCrypt password hashing.
+- Role-based access control.
+- Secure password-reset token handling.
+- Backend validation of user requests.
+- Controlled ownership verification workflows.
+
+Users should avoid sharing sensitive personal information in item descriptions or uploaded images.
+
+---
+
+## Testing
+
+The project includes backend and frontend automated tests.
+
+Backend:
+
+```powershell
+.\mvnw.cmd test
+```
+
+Frontend:
+
+```bash
+npm test
+```
+
+Frontend production build:
+
+```bash
+npm run build
+```
+
+---
+
+## Deployment
+
+The application is deployed using Render.
+
+**Live URL:** https://smartrecover-app-sineka.onrender.com
+
+Deployment configuration uses environment variables for sensitive credentials and external service integrations.
+
+---
+
+## Future Enhancements
+
+- Improved AI-based visual recognition.
+- Enhanced matching accuracy.
+- Real-time notifications.
+- Advanced analytics for administrators.
+- Improved accessibility and responsive design.
+- Additional verification mechanisms for item ownership.
+
+---
+
+## Project Information
+
+| Field | Details |
+|---|---|
+| Project Name | SmartRecover |
+| Project Type | AI-Powered Web Application |
+| Domain | Artificial Intelligence and Web Development |
+| Target Users | Students and Campus Administrators |
+| Development Approach | Individual Academic Project |
+| Repository | GitHub |
+| Deployment | Render |
+
+---
+
+## Author
+
+**SINEKA K**
+
+B.Tech – Artificial Intelligence and Data Science
+
+GitHub: https://github.com/sineka28
+
+---
+
+## License
+
+This project is developed for academic and educational purposes. Please contact the author before redistributing or reusing the project commercially.
+
+---
+
+<p align="center">
+
+**SmartRecover – Making Lost Things Found Again.**
+
+</p>
